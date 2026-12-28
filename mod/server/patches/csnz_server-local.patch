@@ -1,5 +1,5 @@
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index b5e72be..80ab3e7 100644
+index b5e72be..879a6b6 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -38,6 +38,37 @@ endif()
@@ -48,16 +48,17 @@ index b5e72be..80ab3e7 100644
  target_sources(PROJECTNAME PRIVATE "room/gamematch.cpp")
  target_sources(PROJECTNAME PRIVATE "channel/channel.cpp")
  target_sources(PROJECTNAME PRIVATE "channel/channelserver.cpp")
-@@ -56,6 +88,8 @@ target_sources(PROJECTNAME PRIVATE "command.cpp")
+@@ -56,6 +88,9 @@ target_sources(PROJECTNAME PRIVATE "command.cpp")
  
  target_sources(PROJECTNAME PRIVATE "manager/manager.cpp")
  target_sources(PROJECTNAME PRIVATE "manager/usermanager.cpp")
 +target_sources(PROJECTNAME PRIVATE "manager/transfer.cpp")
 +target_sources(PROJECTNAME PRIVATE "manager/guestprofile.cpp")
++target_sources(PROJECTNAME PRIVATE "manager/remotepages.cpp")
  if (SERVER_DB_PROXY)
  	target_sources(PROJECTNAME PRIVATE "manager/userdatabase.cpp")
  endif()
-@@ -74,6 +108,8 @@ target_sources(PROJECTNAME PRIVATE "manager/minigamemanager.cpp")
+@@ -74,6 +109,8 @@ target_sources(PROJECTNAME PRIVATE "manager/minigamemanager.cpp")
  target_sources(PROJECTNAME PRIVATE "manager/clanmanager.cpp")
  target_sources(PROJECTNAME PRIVATE "manager/rankmanager.cpp")
  target_sources(PROJECTNAME PRIVATE "manager/voxelmanager.cpp")
@@ -66,7 +67,7 @@ index b5e72be..80ab3e7 100644
  target_sources(PROJECTNAME PRIVATE "manager/classmodmanager.cpp")
  
  target_sources(PROJECTNAME PRIVATE "packet/packethelper_fulluserinfo.cpp")
-@@ -148,6 +184,8 @@ if (MSVC)
+@@ -148,6 +185,8 @@ if (MSVC)
  else()
  	# don't treat some warnings as errors
  	target_compile_options(PROJECTNAME PRIVATE -Wno-error=sign-compare -Wno-error=unused-variable -Wno-error=delete-non-virtual-dtor -Wno-error=unused-parameter -Wno-error=conversion-null -Wno-error=register -Wno-error=unused-value -Wno-error=reorder -Wno-error=attributes)
@@ -1832,7 +1833,7 @@ index 0000000..64f8543
 +
 +extern CBingoManager g_BingoManager;
 diff --git a/src/manager/channelmanager.cpp b/src/manager/channelmanager.cpp
-index 35561e8..e09b00d 100644
+index 35561e8..6682de4 100644
 --- a/src/manager/channelmanager.cpp
 +++ b/src/manager/channelmanager.cpp
 @@ -1,4 +1,15 @@
@@ -2307,13 +2308,14 @@ index 35561e8..e09b00d 100644
  
  				return true;
  			}
-@@ -1246,6 +1639,17 @@ bool CChannelManager::OnNewRoomRequest(CReceivePacket* msg, IUser* user)
+@@ -1246,6 +1639,18 @@ bool CChannelManager::OnNewRoomRequest(CReceivePacket* msg, IUser* user)
  	// hide user from channel users list
  	channel->UserLeft(user, true);
  
 +	// offline build: the host's saved defaults (Extra Settings page)
++	int askedLimit = newRoom->GetSettings()->killLimit;
 +	RoomOptionsPage::ApplyDefaults(static_cast<CRoom*>(newRoom), user, true);
-+	OtherModes::OnRoom(static_cast<CRoom*>(newRoom), user, true); // a mode of the "Other" section chosen for it
++	OtherModes::OnRoom(static_cast<CRoom*>(newRoom), user, true, askedLimit); // a mode of the "Other" section chosen for it
 +	SavedBots::OnRoomCreated(static_cast<CRoom*>(newRoom), user); // the host's own AI players that always come
 +	RoomSize::Made(newRoom);
 +	if (RoomSize::Over(newRoom))
@@ -2325,7 +2327,7 @@ index 35561e8..e09b00d 100644
  	Logger().Info("User '%s' created a new room (RID: %d, name: '%s')\n", user->GetLogName(), newRoom->GetID(), roomSettings->roomName.c_str());
  
  	if (roomSettings->familyBattle)
-@@ -1270,9 +1674,118 @@ bool CChannelManager::OnNewRoomRequest(CReceivePacket* msg, IUser* user)
+@@ -1270,9 +1675,118 @@ bool CChannelManager::OnNewRoomRequest(CReceivePacket* msg, IUser* user)
  
  bool CChannelManager::OnJoinRoomRequest(CReceivePacket* msg, IUser* user)
  {
@@ -2446,7 +2448,7 @@ index 35561e8..e09b00d 100644
  
  	CChannel* channel = user->GetCurrentChannel();
  	if (channel == NULL)
-@@ -1294,6 +1807,61 @@ bool CChannelManager::OnJoinRoomRequest(CReceivePacket* msg, IUser* user)
+@@ -1294,6 +1808,61 @@ bool CChannelManager::OnJoinRoomRequest(CReceivePacket* msg, IUser* user)
  		return false;
  	}
  
@@ -2508,7 +2510,7 @@ index 35561e8..e09b00d 100644
  	if (room->HasFreeSlots() == false)
  	{
  		g_PacketManager.SendUMsgNoticeMsgBoxToUuid(user->GetExtendedSocket(), OBFUSCATE("ROOM_JOIN_FAILED_FULL"));
-@@ -1323,10 +1891,11 @@ bool CChannelManager::OnJoinRoomRequest(CReceivePacket* msg, IUser* user)
+@@ -1323,10 +1892,11 @@ bool CChannelManager::OnJoinRoomRequest(CReceivePacket* msg, IUser* user)
  		return false;
  	}
  
@@ -2521,7 +2523,7 @@ index 35561e8..e09b00d 100644
  		CUserCharacter character = user->GetCharacter(UFLAG_LOW_CLAN);
  		if (!character.clanID)
  		{
-@@ -1396,7 +1965,12 @@ bool CChannelManager::OnJoinRoomRequest(CReceivePacket* msg, IUser* user)
+@@ -1396,7 +1966,12 @@ bool CChannelManager::OnJoinRoomRequest(CReceivePacket* msg, IUser* user)
  
  	channel->SendUpdateRoomList(room);
  
@@ -2535,7 +2537,7 @@ index 35561e8..e09b00d 100644
  
  	return true;
  }
-@@ -1450,6 +2024,22 @@ bool CChannelManager::OnSetTeamRequest(CReceivePacket* msg, IUser* user)
+@@ -1450,6 +2025,22 @@ bool CChannelManager::OnSetTeamRequest(CReceivePacket* msg, IUser* user)
  	return true;
  }
  
@@ -2558,7 +2560,7 @@ index 35561e8..e09b00d 100644
  bool CChannelManager::OnLeaveRoomRequest(IUser* user)
  {
  	IRoom* currentRoom = user->GetCurrentRoom();
-@@ -1461,9 +2051,12 @@ bool CChannelManager::OnLeaveRoomRequest(IUser* user)
+@@ -1461,9 +2052,12 @@ bool CChannelManager::OnLeaveRoomRequest(IUser* user)
  		return false;
  	}
  
@@ -2571,7 +2573,7 @@ index 35561e8..e09b00d 100644
  
  		if (user->IsPlaying())
  		{
-@@ -1501,6 +2094,10 @@ bool CChannelManager::OnLeaveRoomRequest(IUser* user)
+@@ -1501,6 +2095,10 @@ bool CChannelManager::OnLeaveRoomRequest(IUser* user)
  		}
  
  		currentRoom->RemoveUser(user);
@@ -2582,7 +2584,7 @@ index 35561e8..e09b00d 100644
  	}
  
  	currentChannel->SendFullUpdateRoomList(user);
-@@ -1508,6 +2105,10 @@ bool CChannelManager::OnLeaveRoomRequest(IUser* user)
+@@ -1508,6 +2106,10 @@ bool CChannelManager::OnLeaveRoomRequest(IUser* user)
  	// add user to channel user list back
  	currentChannel->UserJoin(user, true);
  	g_PacketManager.SendLobbyJoin(user->GetExtendedSocket(), currentChannel);
@@ -2593,7 +2595,7 @@ index 35561e8..e09b00d 100644
  
  	return true;
  }
-@@ -1560,7 +2161,7 @@ bool CChannelManager::OnConnectionFailure(IUser* user)
+@@ -1560,7 +2162,7 @@ bool CChannelManager::OnConnectionFailure(IUser* user)
  		return false;
  	}
  
@@ -2602,7 +2604,7 @@ index 35561e8..e09b00d 100644
  	if (hostUser == NULL)
  	{
  		return false;
-@@ -1568,6 +2169,16 @@ bool CChannelManager::OnConnectionFailure(IUser* user)
+@@ -1568,6 +2170,16 @@ bool CChannelManager::OnConnectionFailure(IUser* user)
  
  	CDedicatedServer* server = room->GetServer();
  
@@ -2619,7 +2621,7 @@ index 35561e8..e09b00d 100644
  	if (server)
  	{
  		string ip = ip_to_string(server->GetIP());
-@@ -1705,13 +2316,44 @@ bool CChannelManager::OnRoomUpdateSettings(CReceivePacket* msg, IUser* user)
+@@ -1705,13 +2317,44 @@ bool CChannelManager::OnRoomUpdateSettings(CReceivePacket* msg, IUser* user)
  		return false;
  	}
  
@@ -2664,19 +2666,26 @@ index 35561e8..e09b00d 100644
  	if (newSettings.familyBattle)
  	{
  		CUserCharacter character = user->GetCharacter(UFLAG_LOW_CLAN);
-@@ -1787,6 +2429,8 @@ bool CChannelManager::OnRoomUpdateSettings(CReceivePacket* msg, IUser* user)
+@@ -1787,6 +2430,12 @@ bool CChannelManager::OnRoomUpdateSettings(CReceivePacket* msg, IUser* user)
  		}
  	}
  
 +	int modeBefore = roomSettings->gameModeId, mapBefore = roomSettings->mapId, mostBefore = roomSettings->maxPlayers;
 +	RoomSize::Settle(currentRoom, newSettings);
++	bool sidesSaid = (newSettings.lowMidFlag & ROOM_LOWMID_INTEGRATEDTEAM) && (!(newSettings.lowFlag & ROOM_LOW_GAMEMODEID) || newSettings.gameModeId == modeBefore) &&
++		OtherModes::SidesSaid(static_cast<CRoom*>(currentRoom));
++	if (sidesSaid)
++		newSettings.lowMidFlag &= ~ROOM_LOWMID_INTEGRATEDTEAM;
  	currentRoom->UpdateSettings(newSettings);
  
  	// inform every user in the room of the changes
-@@ -1795,6 +2439,17 @@ bool CChannelManager::OnRoomUpdateSettings(CReceivePacket* msg, IUser* user)
+@@ -1794,6 +2443,19 @@ bool CChannelManager::OnRoomUpdateSettings(CReceivePacket* msg, IUser* user)
+ 	{
  		currentRoom->SendUpdateRoomSettings(u, roomSettings, newSettings.lowFlag, newSettings.lowMidFlag, newSettings.highMidFlag, newSettings.highFlag);
  	}
- 
++	if (sidesSaid) // (their window has what it asked for)
++		currentRoom->SendUpdateRoomSettings(user, roomSettings, 0, ROOM_LOWMID_INTEGRATEDTEAM, 0, 0);
++
 +	// offline build: a new mode starts with the host's saved game options again (Extra Settings page)
 +	if (roomSettings->gameModeId != modeBefore)
 +		RoomOptionsPage::ApplyDefaults(static_cast<CRoom*>(currentRoom), user, false);
@@ -2687,11 +2696,10 @@ index 35561e8..e09b00d 100644
 +	// a room bigger than its mode is made for: said when it becomes one, and again with another mode or map
 +	if (RoomSize::Over(currentRoom) && (roomSettings->gameModeId != modeBefore || roomSettings->mapId != mapBefore || roomSettings->maxPlayers > mostBefore))
 +		RoomSize::Warn(currentRoom, nullptr, true);
-+
+ 
  	currentChannel->SendUpdateRoomList(currentRoom);
  
- 	Logger().Info("Host '%s' updated room settings (RID: %d)\n", user->GetLogName(), currentRoom->GetID());
-@@ -1921,7 +2576,12 @@ bool CChannelManager::OnRoomKickRequest(CReceivePacket* msg, IUser* user)
+@@ -1921,7 +2583,12 @@ bool CChannelManager::OnRoomKickRequest(CReceivePacket* msg, IUser* user)
  		return false;
  	}
  
@@ -2705,7 +2713,7 @@ index 35561e8..e09b00d 100644
  	if (destUser == NULL)
  	{
  		Logger().Warn("User '%s' tried to kick a user from a room, although destUser == NULL (RID: %d)\n", user->GetLogName(), currentRoom->GetID());
-@@ -2089,7 +2749,7 @@ bool CChannelManager::OnVoxelRoomListRequest(CReceivePacket* msg, IUser* user)
+@@ -2089,7 +2756,7 @@ bool CChannelManager::OnVoxelRoomListRequest(CReceivePacket* msg, IUser* user)
  {
  	string voxel_id = msg->ReadString();
  
@@ -3025,10 +3033,10 @@ index 530382d..7319d87 100644
  	SaveClassModInfo(user, itemslot, info);
 diff --git a/src/manager/crafting.cpp b/src/manager/crafting.cpp
 new file mode 100644
-index 0000000..3bcb9f7
+index 0000000..0c67cd4
 --- /dev/null
 +++ b/src/manager/crafting.cpp
-@@ -0,0 +1,1412 @@
+@@ -0,0 +1,1439 @@
 +// Offline build: the classic Craft (crafting.h). Rules in Data/Crafting.json.
 +#include "crafting.h"
 +#include "itemmanager.h"
@@ -4162,6 +4170,33 @@ index 0000000..3bcb9f7
 +	GetAscend(userID, item, exp, polish);
 +}
 +
++json Crafting::ExportAscend(int userID)
++{
++	json& st = AscendState();
++	string u = to_string(userID);
++	return st.contains(u) && st[u].is_object() ? st[u] : json::object();
++}
++
++void Crafting::ImportAscend(int userID, const json& weapons)
++{
++	// {"<slot>": [item, exp, polish]}: it may come from another PC
++	json mine = json::object();
++	if (weapons.is_object())
++		for (auto& [slot, e] : weapons.items())
++			if (e.is_array() && e.size() == 3 && e[0].is_number_integer() && e[1].is_number_integer() && e[2].is_number_integer() &&
++				!slot.empty() && slot.size() < 7 && slot.find_first_not_of("0123456789") == string::npos)
++				mine[slot] = e;
++	json& st = AscendState();
++	string u = to_string(userID);
++	if ((st.contains(u) ? st[u] : json::object()) == mine)
++		return;
++	if (mine.empty())
++		st.erase(u);
++	else
++		st[u] = mine;
++	SaveAscendState();
++}
++
 +void Crafting::OnAscendRequest(IUser* user, CReceivePacket* msg)
 +{
 +	int type = msg->ReadUInt8();
@@ -4443,10 +4478,10 @@ index 0000000..3bcb9f7
 +}
 diff --git a/src/manager/crafting.h b/src/manager/crafting.h
 new file mode 100644
-index 0000000..f3092a8
+index 0000000..641e543
 --- /dev/null
 +++ b/src/manager/crafting.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,67 @@
 +#pragma once
 +
 +#include "nlohmann/json.hpp"
@@ -4492,6 +4527,10 @@ index 0000000..f3092a8
 +	// 3 history), then for 0-2 u8 inventory type + u16 weapon game slot, and for 0 u8 + u16 material slot + u16 count.
 +	void OnAscendRequest(IUser* user, CReceivePacket* msg);
 +
++	// ascend EXP and polishing of a player's weapons, as they travel to another PC and back (guestprofile.cpp)
++	nlohmann::json ExportAscend(int userID);
++	void ImportAscend(int userID, const nlohmann::json& weapons);
++
 +	// the inventory's Use on an event weapon blueprint or crafting component (Data/Crafting.json "weaponBlueprints",
 +	// "weaponComponents"); true = handled (whether it gave something or told why not)
 +	bool OnUseItem(IUser* user, CUserInventoryItem& item);
@@ -4512,10 +4551,10 @@ index 0000000..f3092a8
 +}
 diff --git a/src/manager/customitems.cpp b/src/manager/customitems.cpp
 new file mode 100644
-index 0000000..9c5f884
+index 0000000..d903be6
 --- /dev/null
 +++ b/src/manager/customitems.cpp
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,483 @@
 +#include "customitems.h"
 +#include "custompaints.h"
 +#include "itemmanager.h"
@@ -4977,15 +5016,25 @@ index 0000000..9c5f884
 +					items.push_back(set[2]);
 +			}
 +			// the mods' characters in the class order (the buy menu's pages 6 and 13): the game sends only the class's number
-+			json classes = json::array();
++			json classes = json::array(), favourites = json::array({ json::array(), json::array() });
 +			vector<CUserBuyMenu> menu;
 +			if (g_UserDatabase.GetBuyMenu(user->GetID(), menu) > 0)
 +				for (int page : { 6, 13 })
 +					if (page < (int)menu.size())
 +						for (int id : menu[page].items)
++						{
++							favourites[page == 6 ? 0 : 1].push_back(id);
 +							if (Data().ids.count(id))
 +								classes.push_back(id);
-+			players.push_back({ { "name", user->GetCharacter(UFLAG_LOW_GAMENAME).gameName }, { "items", items }, { "classes", classes }, { "skins", skins } });
++						}
++			// and all of the mods' they have: the match's list shows them all
++			json characters = json::array();
++			vector<CUserInventoryItem> have;
++			if (g_UserDatabase.GetInventoryItems(user->GetID(), have) > 0)
++				for (auto& item : have)
++					if (Data().ids.count(item.m_nItemID) && g_pItemTable->GetCell<int>("Category", to_string(item.m_nItemID)) == 7)
++						characters.push_back(item.m_nItemID);
++			players.push_back({ { "characters", characters }, { "favourites", favourites }, { "name", user->GetCharacter(UFLAG_LOW_GAMENAME).gameName }, { "items", items }, { "classes", classes }, { "skins", skins } });
 +		}
 +	return { { "players", players } };
 +}
@@ -8259,12 +8308,14 @@ index 0000000..895aaaf
 +}
 diff --git a/src/manager/guestprofile.cpp b/src/manager/guestprofile.cpp
 new file mode 100644
-index 0000000..c4d8d7a
+index 0000000..0f58ed2
 --- /dev/null
 +++ b/src/manager/guestprofile.cpp
-@@ -0,0 +1,742 @@
+@@ -0,0 +1,802 @@
 +// offline build: a player's profile on another PC's server and back (see guestprofile.h)
 +#include "guestprofile.h"
++#include "remotepages.h"
++#include "crafting.h"
 +#include "familynet.h"
 +#include "friendnet.h"
 +#include "transfer.h"
@@ -8276,6 +8327,7 @@ index 0000000..c4d8d7a
 +#include "familymanager.h"
 +#include "channelmanager.h"
 +#include "interface/iroom.h"
++#include "room/room.h"
 +#include "interface/iuser.h"
 +#include "command.h"
 +
@@ -8332,12 +8384,17 @@ index 0000000..c4d8d7a
 +		string steamID;
 +		bool finalSent = false;
 +		vector<json> family; // their matches for their family at home, until their PC took them
++		time_t changedAt = 0, copyAt = 0; // something was bought or claimed (0: nothing since the last copy), the last look for changes
++		size_t copy = 0; // the last profile sent home, as a number
 +	};
 +	int g_NextFamilyMatch = 1;
 +
 +	// host: guests on their way home (GoHome), waiting for their PC to take their profile
 +	const int kGuestsAlone = 10; // seconds without anybody of this PC before its guests are taken home
 +	const int kGoHomeWait = 15;
++	const int kCopyAfter = 6;   // s after a guest's last purchase or claim: their PC gets a copy of the profile
++	const int kCopyEvery = 120; // s between looks for changes made in the game's own windows (decoders, shop, missions)
++	const int kBackupEvery = 30 * 60; // s between two of the copies in Data/GuestBackups of an account whose profile comes back
 +	struct GoingHome_s
 +	{
 +		IExtendedSocket* socket;
@@ -8396,6 +8453,7 @@ index 0000000..c4d8d7a
 +			return false;
 +		out["bingo"] = g_BingoManager.ExportUser(userID);
 +		out["zsrift"] = g_ZSRiftManager.ExportUser(userID);
++		out["ascend"] = Crafting::ExportAscend(userID);
 +		out["version"] = 1;
 +		return true;
 +	}
@@ -8426,12 +8484,15 @@ index 0000000..c4d8d7a
 +		}
 +		if (!asGuest)
 +		{
-+			// this PC's own account: what it was before goes to Data/GuestBackups first (the last 10 are kept)
++			// this PC's own account: what it was before goes to Data/GuestBackups first (the last 10 are kept). A visit brings
++			// a copy every couple of minutes: one backup for each half an hour
++			static map<int, time_t> backupAt;
 +			json before;
-+			if (Export(userID, before))
++			if (time(NULL) - backupAt[userID] >= kBackupEvery && Export(userID, before))
 +			{
 +				namespace fs = std::filesystem;
 +				std::error_code ec;
++				backupAt[userID] = time(NULL);
 +				fs::create_directories("Data/GuestBackups", ec);
 +				ofstream("Data/GuestBackups/" + to_string(userID) + "-" + to_string((long long)time(NULL)) + ".json") << before.dump();
 +				vector<string> old;
@@ -8474,6 +8535,8 @@ index 0000000..c4d8d7a
 +			return false;
 +		g_BingoManager.ImportUser(userID, profile.value("bingo", json()));
 +		g_ZSRiftManager.ImportUser(userID, profile.value("zsrift", json()));
++		if (profile.contains("ascend")) // (an older version's profile comes without it: what's here stays)
++			Crafting::ImportAscend(userID, profile["ascend"]);
 +		return true;
 +	}
 +
@@ -8512,8 +8575,8 @@ index 0000000..c4d8d7a
 +		});
 +	}
 +
-+	// the host's server sends a guest's profile back home
-+	void SendResult(int userID, bool final, function<void(bool)> then = nullptr)
++	// the host's server sends a guest's profile back home. onlyNew: not when it's what their PC has already
++	void SendResult(int userID, bool final, function<void(bool)> then = nullptr, bool onlyNew = false)
 +	{
 +		auto g = g_Guests.find(userID);
 +		json profile;
@@ -8526,6 +8589,12 @@ index 0000000..c4d8d7a
 +			return;
 +		}
 +		json family = g->second.family;
++		size_t number = hash<string>()(profile.dump(-1, ' ', false, json::error_handler_t::replace));
++		g->second.changedAt = 0;
++		g->second.copyAt = time(NULL);
++		if (onlyNew && number == g->second.copy && family.empty())
++			return;
++		g->second.copy = number;
 +		Logger().Info("GuestProfiles: sending guest %d's profile back to their PC (Steam %s)%s%s\n", userID, g->second.steamID.c_str(),
 +			family.empty() ? "" : (" with " + to_string(family.size()) + " match(es) for their family").c_str(), final ? ", their last copy" : "");
 +		// the family's matches stay until their PC took them (home counts each one once)
@@ -8538,6 +8607,8 @@ index 0000000..c4d8d7a
 +				for (auto& sent : family)
 +					list.erase(remove(list.begin(), list.end(), sent), list.end());
 +			}
++			if (!ok && g != g_Guests.end())
++				g->second.copy = 0; // (the next look sends it again)
 +			if (then)
 +				then(ok);
 +		};
@@ -8607,7 +8678,27 @@ index 0000000..c4d8d7a
 +	return true;
 +}
 +
++string GuestProfiles::AwayHostID(string& hostName)
++{
++	return AwayOnHost(hostName) ? g_Checkouts.begin()->second.hostID : string();
++}
++
 +// ------------------------------------------------------------ host side
++int GuestProfiles::GuestOf(const string& steamID)
++{
++	for (auto& [userID, g] : g_Guests)
++		if (g.steamID == steamID && !g.finalSent)
++			return userID;
++	return 0;
++}
++
++void GuestProfiles::Changed(int userID)
++{
++	auto g = g_Guests.find(userID);
++	if (g != g_Guests.end())
++		g->second.changedAt = time(NULL);
++}
++
 +bool GuestProfiles::LoadIncoming(const string& steamID, int userID)
 +{
 +	auto it = g_Incoming.find(steamID);
@@ -8647,7 +8738,9 @@ index 0000000..c4d8d7a
 +
 +void GuestProfiles::OnGuestLogin(int userID, const string& steamID)
 +{
-+	g_Guests[userID] = { steamID, false, {} };
++	g_Guests[userID] = Guest_s();
++	g_Guests[userID].steamID = steamID;
++	g_Guests[userID].copyAt = time(NULL);
 +	CUserCharacter character = {};
 +	character.lowFlag = UFLAG_LOW_GAMENAME;
 +	if (g_UserDatabase.GetCharacter(userID, character) > 0)
@@ -8835,7 +8928,7 @@ index 0000000..c4d8d7a
 +		peers.push_back(m.to);
 +	for (auto& pc : FamilyNet::Peers())
 +		peers.push_back(pc);
-+	return { { "mail", mail }, { "peers", peers } };
++	return { { "mail", mail }, { "peers", peers }, { "soon", RemotePages::Busy() } }; // (soon: a page waits, look again at once)
 +}
 +
 +json GuestProfiles::Sent(const json& body)
@@ -8919,6 +9012,8 @@ index 0000000..c4d8d7a
 +		Logger().Info("GuestProfiles: ignored a profile from Steam %s: no player of this PC is away on their server\n", from.c_str());
 +		return { { "ok", true }, { "ignored", true } };
 +	}
++	if (kind == "page" || kind == "page_answer")
++		return RemotePages::OnMail(from, mail);
 +	if (kind.rfind("fam_", 0) == 0)
 +		return FamilyNet::OnMail(from, mail); // families shared between PCs (familynet.h)
 +	if (kind.rfind("friend_", 0) == 0)
@@ -8967,6 +9062,20 @@ index 0000000..c4d8d7a
 +void GuestProfiles::Tick(time_t now)
 +{
 +	SendGuestsHome(now);
++	// what a guest bought, claimed or opened here: their PC has it soon, whatever happens to this one
++	for (auto& [userID, g] : g_Guests)
++	{
++		if (g.finalSent || now - g.copyAt < (g.changedAt ? kCopyAfter : kCopyEvery) || (g.changedAt && now - g.changedAt < kCopyAfter))
++			continue;
++		IUser* u = g_UserManager.GetUserById(userID);
++		if (!u)
++			continue;
++		CRoom* room = static_cast<CRoom*>(u->GetCurrentRoom());
++		if (room && room->GetStatus() == RoomStatus::STATUS_INGAME && !g.changedAt)
++			continue; // (the match's end sends one)
++		SendResult(userID, false, nullptr, true);
++		break; // one at a time
++	}
 +	// guests who asked to go home: the transfer doesn't wait for their profile any longer
 +	for (auto it = g_GoingHome.begin(); it != g_GoingHome.end();)
 +	{
@@ -9007,10 +9116,10 @@ index 0000000..c4d8d7a
 +}
 diff --git a/src/manager/guestprofile.h b/src/manager/guestprofile.h
 new file mode 100644
-index 0000000..17f750b
+index 0000000..4b67b93
 --- /dev/null
 +++ b/src/manager/guestprofile.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,60 @@
 +#pragma once
 +#include <functional>
 +
@@ -9041,11 +9150,15 @@ index 0000000..17f750b
 +	void OnLocalLogin(int userID);
 +	// home: a player of this PC is away on another PC's server (for the web pages' message); hostName gets its name
 +	bool AwayOnHost(std::string& hostName);
++	std::string AwayHostID(std::string& hostName); // the same, and that PC's ID ("": nobody is away)
 +
 +	// host: loads the profile a player's server sent into their guest account; false when none came
 +	bool LoadIncoming(const std::string& steamID, int userID);
 +	void OnGuestLogin(int userID, const std::string& steamID);
 +	bool IsGuest(int userID);
++	int GuestOf(const std::string& steamID); // the guest account that PC's player is playing with here, 0: none
++	// host: a guest bought, claimed or accepted something: their PC gets a copy in some seconds, not only after the match
++	void Changed(int userID);
 +	// host: the profiles go back after every match and when the guest leaves
 +	void OnMatchEnd(IRoom* room);
 +	// host: a guest's part of a match for their family at home (Family::MatchRecord): it goes with the next profile
@@ -13487,15 +13600,16 @@ index 0000000..01eaae6
 +}
 diff --git a/src/manager/othermodes.cpp b/src/manager/othermodes.cpp
 new file mode 100644
-index 0000000..55d8905
+index 0000000..55df7c9
 --- /dev/null
 +++ b/src/manager/othermodes.cpp
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,247 @@
 +#include "othermodes.h"
 +#include "packetmanager.h"
 +#include "room/room.h"
 +#include "interface/iuser.h"
 +#include "common/logger.h"
++#include "serverinstance.h"
 +
 +#include <iterator>
 +#include <map>
@@ -13508,6 +13622,7 @@ index 0000000..55d8905
 +{
 +	const size_t kModes = 60;
 +	json g_Modes = json::array();
++	map<int, time_t> g_Sides; // room -> when its sides were said last
 +	map<int, string> g_Picked; // account -> what its last click chose, until a room takes it
 +
 +	const json* Find(const string& id)
@@ -13540,6 +13655,15 @@ index 0000000..55d8905
 +				return true;
 +			else if (!*name)
 +				return false;
++	}
++
++	// "least most usual step": the rounds a mode is won with (none: it's won by the points of the game's mode under it)
++	vector<int> RoundsOf(const string& text)
++	{
++		istringstream in(text);
++		vector<int> r((istream_iterator<int>(in)), istream_iterator<int>());
++		bool fine = r.size() == 4 && r[0] > 0 && r[1] > r[0] && r[1] <= 99 && r[2] >= r[0] && r[2] <= r[1] && r[3] > 0;
++		return fine ? r : vector<int>();
 +	}
 +
 +	// the maps in this server's list with the names a mode asks for, by their numbers
@@ -13604,7 +13728,7 @@ index 0000000..55d8905
 +				if (id.empty() || Find(id) || g_Modes.size() >= kModes || !m.contains("mode") || !m["mode"].is_number_integer())
 +					continue;
 +				string name = Text(m, "name", 40);
-+				g_Modes.push_back({ { "id", id }, { "name", name.empty() ? id : name }, { "help", Text(m, "help", 200) }, { "mode", m["mode"] }, { "maps", Text(m, "maps", 200) } });
++				g_Modes.push_back({ { "id", id }, { "name", name.empty() ? id : name }, { "help", Text(m, "help", 200) }, { "mode", m["mode"] }, { "maps", Text(m, "maps", 200) }, { "rounds", Text(m, "rounds", 40) }, { "sides", Text(m, "sides", 10) } });
 +			}
 +			Logger().Info("Other modes: %d in this game's list\n", (int)g_Modes.size());
 +		}
@@ -13622,10 +13746,85 @@ index 0000000..55d8905
 +	return { { "modes", g_Modes }, { "maps", maps }, { "now", now } };
 +}
 +
-+void OtherModes::OnRoom(CRoom* room, IUser* host, bool created)
++vector<int> OtherModes::Rounds(CRoom* room)
++{
++	const json* m = room && !room->GetOptions().plugin.empty() ? Find(room->GetOptions().plugin) : NULL;
++	return m && (*m)["mode"] == room->GetSettings()->gameModeId ? RoundsOf((*m)["rounds"]) : vector<int>();
++}
++
++// The limit of a deathmatch is in points (80 at least in Team Deathmatch), and a mode of rounds over it was left with them: forty rounds or
++// more to win (seen in the event of 2026-12-27). The room gets one of its list, and the points again when it changes to another mode.
++void OtherModes::Limit(CRoom* room, int asked)
++{
++	if (!room)
++		return;
++	CRoomSettings* s = room->GetSettings();
++	if (g_pGameModeListTable->GetCell<string>("mode_kill_limit_id", to_string(s->gameModeId)).empty())
++		return;
++	vector<int> r = Rounds(room);
++	auto fits = [&](int n) { return n >= r[0] && n <= r[1] && (n - r[0]) % r[3] == 0; };
++	int usual = s->GetGameModeDefaultSetting(s->gameModeId, "mode_kill_limit_id"), least = atoi(g_pGameModeListTable->GetCell<string>("mode_kill_limit_id", to_string(s->gameModeId)).c_str());
++	int to = s->killLimit;
++	if (!r.empty())
++		to = fits(asked) ? asked : fits(to) ? to : r[2];
++	else if (to < least)
++		to = usual;
++	if (to == s->killLimit)
++		return;
++	CRoomSettings change = *s;
++	change.lowFlag = change.lowMidFlag = change.highMidFlag = change.highFlag = 0;
++	change.killLimit = to;
++	change.lowFlag = ROOM_LOW_KILLLIMIT;
++	room->UpdateSettings(change);
++	for (auto u : room->GetUsers())
++		room->SendUpdateRoomSettings(u, s, ROOM_LOW_KILLLIMIT, 0, 0, 0);
++	Logger().Info("Other modes: room %d is won with %d %s\n", room->GetID(), to, r.empty() ? "points" : "rounds");
++}
++
++// Team Deathmatch has two ways: the sides of the room are the match's, or the room shows one list of people and the game shares them out.
++// The second one was always on, so in all of these modes nobody could choose. Now it's for those that have no sides or say who is what
++void OtherModes::Sides(CRoom* room, bool say)
++{
++	CRoomSettings* s = room ? room->GetSettings() : NULL;
++	if (!s || !CRoomSettings::GetDefaultIntegratedTeam(s->gameModeId))
++		return;
++	const json* m = room->GetOptions().plugin.empty() ? NULL : Find(room->GetOptions().plugin);
++	string sides = m && (*m)["mode"] == s->gameModeId ? (*m)["sides"].get<string>() : "";
++	int to = sides != "drawn" && sides != "none";
++	g_Sides[room->GetID()] = time(NULL);
++	if (to != s->integratedTeam)
++	{
++		CRoomSettings change = *s;
++		change.lowFlag = change.lowMidFlag = change.highMidFlag = change.highFlag = 0;
++		change.integratedTeam = to;
++		change.lowMidFlag = ROOM_LOWMID_INTEGRATEDTEAM;
++		room->UpdateSettings(change);
++		for (auto u : room->GetUsers())
++			room->SendUpdateRoomSettings(u, s, 0, ROOM_LOWMID_INTEGRATEDTEAM, 0, 0);
++		Logger().Info("Other modes: room %d, %s\n", room->GetID(), to ? "the sides of the room are the match's" : "one list of players");
++		if (to) // (in one list everybody may be on the same side: the match never began, nor ended)
++			room->EvenSides();
++	}
++	if (!say || !m)
++		return;
++	const char* what = sides == "wish" ? "The mode decides how many play on each side: the one you choose here is the one you'd like, and the team key changes it in the match."
++		: sides == "drawn" ? "Who is what is decided in each round, by turns." : sides == "none" ? "" : "You play on the side you choose here.";
++	for (auto u : room->GetUsers())
++		if (*what)
++			g_PacketManager.SendUMsgNoticeMessageInChat(u->GetExtendedSocket(), what);
++}
++
++bool OtherModes::SidesSaid(CRoom* room)
++{
++	auto it = g_Sides.find(room->GetID());
++	return !room->GetOptions().plugin.empty() || (it != g_Sides.end() && time(NULL) - it->second < 4);
++}
++
++void OtherModes::OnRoom(CRoom* room, IUser* host, bool created, int asked)
 +{
 +	if (!room || !host)
 +		return;
++	struct AtTheEnd { CRoom* room; int asked; ~AtTheEnd() { Limit(room, asked); } } limit = { room, asked };
 +	string& now = room->GetOptions().plugin;
 +	string before = now;
 +	auto it = g_Picked.find(host->GetID());
@@ -13639,18 +13838,25 @@ index 0000000..55d8905
 +	const json* m = now.empty() ? NULL : Find(now);
 +	if (!m || (*m)["mode"] != room->GetSettings()->gameModeId)
 +		now.clear(); // (another mode of the game was chosen since)
-+	if (now.empty() || (now == before && !created))
++	if (now == before && !created)
 +		return;
++	if (now.empty())
++	{
++		if (!before.empty())
++			Sides(room, false);
++		return;
++	}
 +	string name = (*m)["name"], help = (*m)["help"];
 +	Logger().Info("Other modes: room %d plays \"%s\" (%s, over mode %d)\n", room->GetID(), name.c_str(), now.c_str(), room->GetSettings()->gameModeId);
 +	g_PacketManager.SendUMsgNoticeMessageInChat(host->GetExtendedSocket(), "This room plays \"" + name + "\". " + help);
++	Sides(room, true);
 +}
 diff --git a/src/manager/othermodes.h b/src/manager/othermodes.h
 new file mode 100644
-index 0000000..2689a78
+index 0000000..e9c82a0
 --- /dev/null
 +++ b/src/manager/othermodes.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,34 @@
 +#pragma once
 +
 +// offline build: the "Other" section of the mode list: modes made by a server plugin (AMX Mod X, mod/amxx) over one of the game's
@@ -13658,6 +13864,7 @@ index 0000000..2689a78
 +// it when the game starts. A tile of it chosen in the create-room window comes here, and waits for the room that is made next.
 +
 +#include <string>
++#include <vector>
 +#include "nlohmann/json.hpp"
 +
 +class IUser;
@@ -13669,7 +13876,16 @@ index 0000000..2689a78
 +	// clicked ("" for one of the game's own modes)
 +	nlohmann::json Api(IUser* user, const std::string& method, const std::string& body, int& status);
 +	// a room was made, or its settings changed: the mode that was picked for it, and none when the game's mode isn't that one's
-+	void OnRoom(CRoom* room, IUser* host, bool created);
++	// (asked: the limit of points or rounds the window that made the room had)
++	void OnRoom(CRoom* room, IUser* host, bool created, int asked = 0);
++	// the rounds the room's mode is won with: least, most, usual, step. Empty: it isn't won by rounds, or it's one of the game's own modes
++	std::vector<int> Rounds(CRoom* room);
++	// whether the sides are those of the room or the mode's own business (the "sides" of its line), when a room is made or gets another mode
++	void Sides(CRoom* room, bool say);
++	// the game sends all the options of its window again after a mode is chosen, with the sides of the one before: not to be listened to
++	bool SidesSaid(CRoom* room);
++	// the room's limit made one of those, or of the game's mode again
++	void Limit(CRoom* room, int asked = 0);
 +	// the ones played over this mode of the game, for the room's Extra Settings page
 +	nlohmann::json ForMode(int mode);
 +	// a plugin's name as it may be: letters, digits and "_"
@@ -15104,6 +15320,254 @@ index 0000000..c3b488b
 +// Offline build: gift codes from Data/RedeemCodes.json, one use per account (manager/redeemcodes.cpp).
 +// Returns {"message": ...} or {"error": ...}; status gets an HTTP status for the web page.
 +nlohmann::json RedeemCode(IUser* user, const std::string& typed, int& status);
+diff --git a/src/manager/remotepages.cpp b/src/manager/remotepages.cpp
+new file mode 100644
+index 0000000..25dd6a2
+--- /dev/null
++++ b/src/manager/remotepages.cpp
+@@ -0,0 +1,210 @@
++// offline build: the web pages of a player who is in a room of another PC (see remotepages.h)
++#include "remotepages.h"
++#include "guestprofile.h"
++#include "warbondmanager.h"
++#include "usermanager.h"
++#include "interface/iuser.h"
++#include "net/webserver.h"
++#include "serverinstance.h"
++#include "common/logger.h"
++
++#include <chrono>
++#include <ctime>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <thread>
++
++using namespace std;
++using json = nlohmann::json;
++
++namespace
++{
++	const int kAnswerWait = 25;            // s: a page's request to the host's server
++	const size_t kBodyMax = 64 * 1024;     // what a page may send
++	const int kAtOnce = 12;                // requests of one guest being answered
++	const int kBusyFor = 3;                // s after a request
++
++	struct Question_s
++	{
++		string hostID;
++		bool answered = false;
++		int status = 0;
++		string body;
++	};
++	// the web server's threads wait on these, the bridge's threads fill them in
++	mutex g_Lock;
++	map<string, shared_ptr<Question_s>> g_Questions; // home
++	map<int, int> g_Running;                         // host: requests being answered, by guest
++	int g_Next = 1;
++	time_t g_LastAt = 0;
++
++	// What a player's pages do with their own profile. Not here: what belongs to their own PC (friends, family, characters, Studio
++	// maps, mods, saved AI players, presets) and gift codes, which nobody should have to show to another player's PC.
++	bool Allowed(const string& method, const string& path, const string& body)
++	{
++		static const set<string> both = { "/api/missions", "/api/riftexchange", "/api/craft", "/api/roombots", "/api/roomsettings" };
++		static const set<string> get = { "/api/state", "/api/profile" };
++		static const set<string> post = { "/api/unlock", "/api/unlockpass", "/api/unlockpage", "/api/orderbonus", "/api/usevoucher", "/api/openview",
++			"/api/chatcommand" };
++		if (method != "GET" && method != "POST")
++			return false;
++		if (path == "/api/roomsettings" && method == "POST")
++		{
++			// their defaults and templates for new rooms are kept on their own PC
++			json j = json::parse(body, nullptr, false);
++			return j.is_object() && (!j.contains("action") || j["action"] == "set");
++		}
++		return both.count(path) || (method == "GET" ? get : post).count(path);
++	}
++
++	WebResponse Fail(int status, const string& error)
++	{
++		WebResponse resp;
++		resp.status = status;
++		resp.body = json({ { "error", error } }).dump(-1, ' ', false, json::error_handler_t::replace);
++		return resp;
++	}
++}
++
++bool RemotePages::Wanted(const WebRequest& req)
++{
++	if (req.asUser || (req.clientIP != "127.0.0.1" && req.clientIP != "::1") || !Allowed(req.method, req.path, req.body))
++		return false;
++	g_ServerCriticalSection.Enter();
++	string name;
++	bool away = !g_WarbondManager.FindWebUser(req.clientIP) && GuestProfiles::AwayOnHost(name);
++	g_ServerCriticalSection.Leave();
++	return away;
++}
++
++WebResponse RemotePages::Ask(const WebRequest& req)
++{
++	if (req.body.size() > kBodyMax)
++		return Fail(413, "That's too much to send.");
++	auto question = make_shared<Question_s>();
++	string id, hostName;
++	json mail = { { "kind", "page" }, { "method", req.method }, { "path", req.path }, { "query", req.query }, { "body", req.body } };
++	try
++	{
++		if (mail.dump().empty())
++			return Fail(400, "Invalid request.");
++	}
++	catch (exception&)
++	{
++		return Fail(400, "Invalid request."); // (not UTF-8)
++	}
++
++	g_ServerCriticalSection.Enter();
++	question->hostID = GuestProfiles::AwayHostID(hostName);
++	if (!question->hostID.empty())
++	{
++		{
++			lock_guard<mutex> lock(g_Lock);
++			id = to_string((long long)time(NULL)) + "-" + to_string(g_Next++);
++			g_Questions[id] = question;
++			g_LastAt = time(NULL);
++		}
++		mail["id"] = id;
++		GuestProfiles::SendMail(question->hostID, mail, [id](bool ok, const string& error)
++		{
++			if (ok)
++				return; // it's there; the answer comes as mail
++			lock_guard<mutex> lock(g_Lock);
++			auto q = g_Questions.find(id);
++			if (q != g_Questions.end() && !q->second->answered)
++			{
++				q->second->status = 502;
++				q->second->body = json({ { "error", "The host's PC didn't take it (" + error + "). Try again in a moment." } }).dump(-1, ' ', false, json::error_handler_t::replace);
++				q->second->answered = true;
++			}
++		});
++	}
++	g_ServerCriticalSection.Leave();
++	if (question->hostID.empty())
++		return Fail(409, "You're back on your own server: open the page again.");
++
++	auto until = chrono::steady_clock::now() + chrono::seconds(kAnswerWait);
++	while (chrono::steady_clock::now() < until)
++	{
++		{
++			lock_guard<mutex> lock(g_Lock);
++			if (question->answered)
++			{
++				g_Questions.erase(id);
++				WebResponse resp;
++				resp.status = question->status;
++				resp.body = question->body;
++				return resp;
++			}
++		}
++		this_thread::sleep_for(chrono::milliseconds(15));
++	}
++	{
++		lock_guard<mutex> lock(g_Lock);
++		g_Questions.erase(id);
++	}
++	Logger().Warn("RemotePages: %s's server didn't answer %s %s in %d s\n", hostName.c_str(), req.method.c_str(), req.path.c_str(), kAnswerWait);
++	return Fail(504, hostName + "'s PC didn't answer in time. Look whether it was done before you try again.");
++}
++
++json RemotePages::OnMail(const string& from, const json& mail)
++{
++	auto text = [&mail](const char* key) { return mail.contains(key) && mail[key].is_string() ? mail[key].get<string>() : string(); };
++	string id = text("id");
++	if (id.empty() || id.size() > 40)
++		return { { "ok", false }, { "error", "bad request" } };
++
++	if (mail.value("kind", string()) == "page_answer")
++	{
++		lock_guard<mutex> lock(g_Lock);
++		auto q = g_Questions.find(id);
++		if (q != g_Questions.end() && q->second->hostID == from && !q->second->answered)
++		{
++			q->second->status = mail.contains("status") && mail["status"].is_number_integer() ? mail["status"].get<int>() : 200;
++			q->second->body = text("body");
++			q->second->answered = true;
++		}
++		return { { "ok", true } }; // (late ones too: nobody waits any more)
++	}
++
++	WebRequest req;
++	req.clientIP = "guest";
++	req.method = text("method");
++	req.path = text("path");
++	req.query = text("query");
++	req.body = text("body");
++	req.asUser = GuestProfiles::GuestOf(from);
++	if (!req.asUser || !g_UserManager.GetUserById(req.asUser))
++		return { { "ok", false }, { "error", "you aren't on that server any more" } };
++	if (req.body.size() > kBodyMax || !Allowed(req.method, req.path, req.body))
++		return { { "ok", false }, { "error", "that page only works on your own server" } };
++	{
++		lock_guard<mutex> lock(g_Lock);
++		if (g_Running[req.asUser] >= kAtOnce)
++			return { { "ok", false }, { "error", "too many at once" } };
++		g_Running[req.asUser]++;
++		g_LastAt = time(NULL);
++	}
++	// on its own thread: this runs inside the bridge's own request, with the server's lock
++	thread([req, from, id]()
++	{
++		WebResponse resp = g_WarbondManager.OnApiRequest(req);
++		g_ServerCriticalSection.Enter();
++		if (req.method == "POST" && resp.status == 200)
++			GuestProfiles::Changed(req.asUser);
++		GuestProfiles::SendMail(from, { { "kind", "page_answer" }, { "id", id }, { "status", resp.status }, { "body", resp.body } }, nullptr);
++		g_ServerCriticalSection.Leave();
++		lock_guard<mutex> lock(g_Lock);
++		if (--g_Running[req.asUser] <= 0)
++			g_Running.erase(req.asUser);
++	}).detach();
++	return { { "ok", true } };
++}
++
++bool RemotePages::Busy()
++{
++	lock_guard<mutex> lock(g_Lock);
++	return !g_Questions.empty() || !g_Running.empty() || time(NULL) - g_LastAt < kBusyFor;
++}
+diff --git a/src/manager/remotepages.h b/src/manager/remotepages.h
+new file mode 100644
+index 0000000..827080d
+--- /dev/null
++++ b/src/manager/remotepages.h
+@@ -0,0 +1,26 @@
++#pragma once
++// offline build: the web pages (shop, missions, Craft, profile...) of a player who is in a room of another PC.
++//
++// Their profile is on the host's server for as long as they're there (guestprofile.h), but their game's browser opens the pages of
++// their own PC's server. That one passes what a page asks on to the host's server, as server mail, and gives the page its answer: so
++// what they buy, claim or accept happens on the profile they play with, without leaving the room, and their own PC gets it with the
++// next copy of the profile. The host only takes what's in Allowed(), and only for the player the sender's Steam ID belongs to.
++#include <string>
++#include <functional>
++#include "nlohmann/json.hpp"
++
++struct WebRequest;
++struct WebResponse;
++
++namespace RemotePages
++{
++	// home: whether this request is one of a page of a player who is away
++	bool Wanted(const WebRequest& req);
++	// home: asks the host's server and waits for the answer (on the connection's own thread, without the server's lock)
++	WebResponse Ask(const WebRequest& req);
++
++	// both: mail "page" (host) and "page_answer" (home) from another PC (GuestProfiles::Inbox, with the server's lock)
++	nlohmann::json OnMail(const std::string& from, const nlohmann::json& mail);
++	// some page waits for its answer, or one asked just now: the bridge looks for mail more often
++	bool Busy();
++}
 diff --git a/src/manager/rewardboxes.cpp b/src/manager/rewardboxes.cpp
 new file mode 100644
 index 0000000..aa543d8
@@ -16254,10 +16718,10 @@ index 0000000..2bb9836
 +}
 diff --git a/src/manager/roomoptions.cpp b/src/manager/roomoptions.cpp
 new file mode 100644
-index 0000000..dcce785
+index 0000000..0deafc7
 --- /dev/null
 +++ b/src/manager/roomoptions.cpp
-@@ -0,0 +1,1140 @@
+@@ -0,0 +1,1172 @@
 +#include "roomoptions.h"
 +#include "othermodes.h"
 +#include "room/room.h"
@@ -16535,7 +16999,7 @@ index 0000000..dcce785
 +	}
 +
 +	// the values one option takes in a mode (empty: not in this mode); `why` says why it can't change
-+	vector<pair<int, string>> Choices(const NativeOption& o, CRoomSettings* s, int mode, string& why, IUser* host)
++	vector<pair<int, string>> Choices(const NativeOption& o, CRoomSettings* s, int mode, string& why, IUser* host, CRoom* room)
 +	{
 +		vector<pair<int, string>> out;
 +		string key = o.key;
@@ -16581,6 +17045,13 @@ index 0000000..dcce785
 +			{
 +				for (int i = 6; i <= 16; i += 2)
 +					out.push_back({ i, to_string(i) });
++				return out;
++			}
++			vector<int> rounds = key == "killLimit" ? OtherModes::Rounds(room) : vector<int>();
++			if (!rounds.empty()) // (a mode of the "Other" section that is won by rounds)
++			{
++				for (int i = rounds[0]; i <= rounds[1]; i += rounds[3])
++					out.push_back({ i, to_string(i) + " rounds" });
 +				return out;
 +			}
 +			vector<int> r = ModeRange(mode, key == "winLimit" ? "mode_win_limit_id" : key == "killLimit" ? "mode_kill_limit_id" :
@@ -16740,8 +17211,8 @@ index 0000000..dcce785
 +			{ "voices", o.voices }, { "advancedPvp", o.advancedPvp }, { "noTopWeapons", o.noTopWeapons }, { "zombieHealth", o.zombieHealth },
 +			{ "allowFilter", o.allowFilter }, { "banFilter", o.banFilter }, { "buyZones", o.buyZones }, { "weaponTactics", o.weaponTactics }, { "weaponSkills", o.weaponSkills }, { "endless", o.endless },
 +			{ "zombieWeapons", o.zombieWeapons }, { "flashlights", o.flashlights }, { "shelterCraft", o.shelterCraft }, { "gdmWeapons", o.gdmWeapons }, { "gdmList", o.gdmList }, { "gdmFilter", o.gdmFilter },
-+			{ "playerHealth", o.playerHealth }, { "playerArmor", o.playerArmor }, { "noFallDamage", o.noFallDamage }, { "parachute", o.parachute }, { "autoJump", o.autoJump }, { "moreBlood", o.moreBlood }, { "gibs", o.gibs }, { "markerSize", o.markerSize },
-+			{ "playerNames", o.playerNames }, { "bossHealth", o.bossHealth }, { "botCostumes", o.botCostumes },
++			{ "playerHealth", o.playerHealth }, { "playerArmor", o.playerArmor }, { "noFallDamage", o.noFallDamage }, { "parachute", o.parachute }, { "autoJump", o.autoJump }, { "passMates", o.passMates }, { "moreBlood", o.moreBlood }, { "gibs", o.gibs }, { "markerSize", o.markerSize },
++			{ "playerNames", o.playerNames }, { "mineMost", o.mineMost }, { "mineChance", o.mineChance }, { "bossHealth", o.bossHealth }, { "botCostumes", o.botCostumes },
 +			{ "plugin", o.plugin }, { "recoil", o.recoil }, { "botZombieDamage", o.botZombieDamage }, { "zombieLast", o.zombieLast },
 +			{ "dice", o.dice }, { "diceEvery", o.diceEvery }, { "diceLasts", o.diceLasts }, { "diceLuck", o.diceLuck }, { "diceBots", o.diceBots }, { "diceBan", o.diceBan },
 +			{ "events", o.events }, { "eventLasts", o.eventLasts }, { "eventBan", o.eventBan },
@@ -16767,6 +17238,8 @@ index 0000000..dcce785
 +		o.weaponTactics = j.value("weaponTactics", o.weaponTactics);
 +		o.weaponSkills = j.value("weaponSkills", o.weaponSkills);
 +		o.playerNames = j.value("playerNames", o.playerNames);
++		o.mineMost = max(0, min(31, j.value("mineMost", o.mineMost)));
++		o.mineChance = max(0, min(100, j.value("mineChance", o.mineChance)));
 +		if (j.contains("plugin") && j["plugin"].is_string())
 +			o.plugin = OtherModes::CleanId(j["plugin"].get<string>());
 +		o.endless = j.value("endless", o.endless);
@@ -16807,6 +17280,7 @@ index 0000000..dcce785
 +		o.noFallDamage = j.value("noFallDamage", o.noFallDamage);
 +		o.parachute = j.value("parachute", o.parachute);
 +		o.autoJump = j.value("autoJump", o.autoJump);
++		o.passMates = j.value("passMates", o.passMates);
 +		o.moreBlood = j.value("moreBlood", o.moreBlood);
 +		o.gibs = max(0, min(2, j.value("gibs", o.gibs)));
 +		o.markerSize = j.value("markerSize", o.markerSize);
@@ -16818,6 +17292,13 @@ index 0000000..dcce785
 +	}
 +
 +	// the game's options of `values` that the room's mode has, set on the room and sent to its players
++	// what was kept before the sides of the room counted (up to 2.3.1) says they don't, without anybody having chosen it
++	void KnowsSides(json& values)
++	{
++		if (values.is_object() && !values.contains("sides"))
++			values.erase("integratedTeam");
++	}
++
 +	int SetNative(CRoom* room, const json& values, vector<string>* refused)
 +	{
 +		if (!values.is_object())
@@ -16833,7 +17314,7 @@ index 0000000..dcce785
 +				continue;
 +			int v = values[o.key].get<int>();
 +			string why;
-+			auto choices = Choices(o, &change, mode, why, room->GetHostUser());
++			auto choices = Choices(o, &change, mode, why, room->GetHostUser(), room);
 +			if (choices.empty() || !why.empty() || !Allowed(choices, v) || !SetValue(o, &change, v))
 +			{
 +				if (refused && !choices.empty())
@@ -16877,9 +17358,14 @@ index 0000000..dcce785
 +				continue; // (they go with the map and what the host has unlocked)
 +			if (name == "weaponRestrict" && s->gameModeId == 31)
 +				continue; // (Fight Yard: the map's own, see GetRoomDefaultWeaponRestrict)
-+			if (!Choices(o, s, s->gameModeId, why, user).empty() && why.empty())
++			if (name == "killLimit" && !OtherModes::Rounds(room).empty())
++				continue; // (rounds: not the points of the mode it's played over)
++			if (name == "integratedTeam" && !room->GetOptions().plugin.empty())
++				continue; // (that mode's own)
++			if (!Choices(o, s, s->gameModeId, why, user, room).empty() && why.empty())
 +				(o.perMode ? modeValues : native)[o.key] = GetValue(o, s); // (options this mode doesn't have keep their saved value)
 +		}
++		native["sides"] = 1; // (see KnowsSides)
 +		mine["native"] = native;
 +		if (!mine.contains("modes") || !mine["modes"].is_object())
 +			mine["modes"] = json::object();
@@ -16997,10 +17483,14 @@ index 0000000..dcce785
 +	{
 +		int mode = room->GetSettings()->gameModeId;
 +		ReadOptions(room->GetOptions(), p.value("options", json::object()), user->GetID());
++		OtherModes::Limit(room);
++		if (!room->GetOptions().plugin.empty())
++			OtherModes::Sides(room, false);
 +		json native = p.value("native", json::object()); // (the options of its own mode only go to a room of that mode)
 +		string m = to_string(mode);
 +		if (p.contains("modes") && p["modes"].is_object() && p["modes"].contains(m) && p["modes"][m].is_object())
 +			native.update(p["modes"][m]);
++		KnowsSides(native);
 +		SetNative(room, native, refused);
 +		room->ApplyBigHeads();
 +		room->SetNewBotSkill(p.value("newBotSkill", room->GetNewBotSkill()));
@@ -17053,13 +17543,14 @@ index 0000000..dcce785
 +		for (auto& o : NATIVE)
 +		{
 +			string why;
-+			auto choices = Choices(o, s, mode, why, room->GetHostUser());
++			auto choices = Choices(o, s, mode, why, room->GetHostUser(), room);
 +			if (choices.empty())
 +				continue;
++			bool rounds = string(o.key) == "killLimit" && !OtherModes::Rounds(room).empty();
 +			json opts = json::array();
 +			for (auto& c : choices)
 +				opts.push_back({ { "value", c.first }, { "label", c.second } });
-+			native.push_back({ { "key", o.key }, { "label", o.label }, { "help", o.help }, { "toggle", o.toggle },
++			native.push_back({ { "key", o.key }, { "label", rounds ? "Rounds to win" : o.label }, { "help", rounds ? "Rounds that win the match. Where no side wins them, the rounds it lasts." : o.help }, { "toggle", o.toggle },
 +				{ "section", o.section }, { "value", GetValue(o, s) }, { "choices", opts }, { "locked", why } });
 +		}
 +		bool host = room->CanManage(user);
@@ -17195,6 +17686,7 @@ index 0000000..dcce785
 +	string mode = to_string(room->GetSettings()->gameModeId);
 +	if (mine.contains("modes") && mine["modes"].is_object() && mine["modes"].contains(mode) && mine["modes"][mode].is_object())
 +		values.update(mine["modes"][mode]);
++	KnowsSides(values);
 +	int n = SetNative(room, values, NULL);
 +	room->ApplyBigHeads();
 +	Logger().Info("Room options: room %d starts with %s's defaults (%s; %d game options)\n", room->GetID(),
@@ -17354,10 +17846,14 @@ index 0000000..dcce785
 +	if (body.contains("options"))
 +	{
 +		bool names = room->GetOptions().playerNames;
++		string plugin = room->GetOptions().plugin;
 +		ReadOptions(room->GetOptions(), body["options"], user->GetID());
 +		if (room->GetOptions().playerNames != names)
 +			room->RenameBots();
 +		room->ApplyBigHeads();
++		OtherModes::Limit(room); // (another mode of the "Other" section: rounds or points)
++		if (room->GetOptions().plugin != plugin)
++			OtherModes::Sides(room, true);
 +	}
 +	if (body.contains("newBotSkill") && body["newBotSkill"].is_number_integer() && body["newBotSkill"].get<int>() != room->GetNewBotSkill())
 +		room->ApplySkillToBots(body["newBotSkill"].get<int>());
@@ -17438,10 +17934,10 @@ index 0000000..fb95ed2
 +}
 diff --git a/src/manager/savedbots.cpp b/src/manager/savedbots.cpp
 new file mode 100644
-index 0000000..f87a60b
+index 0000000..84072a5
 --- /dev/null
 +++ b/src/manager/savedbots.cpp
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,621 @@
 +// Offline build: the player's own AI players (savedbots.h).
 +#include "savedbots.h"
 +#include "room/room.h"
@@ -17451,7 +17947,10 @@ index 0000000..f87a60b
 +#include "common/utils.h"
 +#include "interface/iuser.h"
 +#include <algorithm>
++#include <cmath>
 +#include <fstream>
++#include <map>
++#include <random>
 +
 +using namespace std;
 +using json = nlohmann::json;
@@ -17460,7 +17959,107 @@ index 0000000..f87a60b
 +{
 +	const char* const FILE_NAME = "Data/SavedBots.json";
 +	const size_t MOST = 31; // (a full room)
-+	const size_t WORN = 8;
++	const size_t WORN = 8, MORE = 6;
++	const int TOP_LEVEL = 250;
++	const char* const STATS[] = { "reflexes", "aim", "recoil", "thinking", "communication", "toughness" };
++	const int STAT_COUNT = 6;
++	const char* const SIDES[] = { "t", "ct" };
++
++	// what the game said of each AI player of the match so far
++	struct Did { int kills = 0, deaths = 0; };
++	map<string, Did> g_Did;
++	int g_Seconds = 0;
++
++	mt19937& Dice()
++	{
++		static mt19937 r{ random_device{}() };
++		return r;
++	}
++	double Draw(double lo, double hi) { return uniform_real_distribution<double>(lo, hi)(Dice()); }
++	double Round1(double v) { return floor(v * 10 + 0.5) / 10; }
++
++	json& All();
++
++	int Int(const json& from, const char* key, int def)
++	{
++		auto it = from.find(key);
++		return it != from.end() && it->is_number() ? it->get<int>() : def;
++	}
++	string Text(const json& from, const char* key, const char* def)
++	{
++		auto it = from.find(key);
++		return it != from.end() && it->is_string() ? it->get<string>() : string(def);
++	}
++	json Items(const json& from, size_t most)
++	{
++		json out = json::array();
++		if (from.is_array())
++			for (auto& i : from)
++				if (i.is_number_integer() && i.get<int>() > 0 && out.size() < most && find(out.begin(), out.end(), i) == out.end())
++					out.push_back(i);
++		return out;
++	}
++
++	// The most each ability can reach: about 70 on average for everybody, so nobody is the best at everything
++	json NewStats(double now) // now: how good it is at first, 0..99 on average
++	{
++		double most[STAT_COUNT], sum = 0;
++		for (double& m : most)
++			sum += m = Draw(45, 99);
++		double want = Draw(68, 74) * STAT_COUNT;
++		for (int turn = 0; turn < 8 && fabs(sum - want) > 1; turn++)
++		{
++			double by = (want - sum) / STAT_COUNT;
++			sum = 0;
++			for (double& m : most)
++				sum += m = max(42.0, min(99.0, m + by));
++		}
++		json out = json::object();
++		for (int i = 0; i < STAT_COUNT; i++)
++		{
++			double is = max(5.0, min(97.0, now + Draw(-9, 9) + (most[i] - 70) * 0.25));
++			double top = floor(max(most[i], is + 2 > 99 ? 99.0 : is + 2));
++			out[STATS[i]] = { Round1(min(is, top)), top };
++		}
++		return out;
++	}
++	double Stat(const json& b, const char* name)
++	{
++		auto s = b.find("stats");
++		if (s == b.end() || !s->contains(name) || !(*s)[name].is_array() || (*s)[name].size() < 2)
++			return 50;
++		return (*s)[name][0].get<double>();
++	}
++	double Overall(const json& b) { return (Stat(b, "reflexes") + Stat(b, "aim") + Stat(b, "recoil") + Stat(b, "thinking")) / 4; }
++	// how well it plays by itself: one of the game's eight levels
++	int OwnSkill(const json& b) { return max(0, min(7, (int)(Overall(b) / 12.5))); }
++	int LevelNeeds(int level) { return 60 + 3 * level; }
++
++	json Side(int primary, int secondary, int melee, int character)
++	{
++		return { { "primary", primary }, { "secondary", secondary }, { "melee", melee }, { "character", character }, { "more", json::array() } };
++	}
++
++	// one saved before 2.4: the same weapons on both sides, its character on the side it was on, and abilities around its skill
++	void Upgrade(json& b)
++	{
++		if (!b.contains("t") || !b["t"].is_object() || !b.contains("ct") || !b["ct"].is_object())
++		{
++			int team = Int(b, "team", 2);
++			for (int s = 0; s < 2; s++)
++				b[SIDES[s]] = Side(Int(b, "primary", 0), Int(b, "secondary", 0), Int(b, "melee", 0), team == s + 1 ? Int(b, "character", 0) : 0);
++			b["split"] = false;
++			b["side"] = team == 1 ? "t" : "ct";
++			for (const char* old : { "primary", "secondary", "melee", "character" })
++				b.erase(old);
++		}
++		if (!b.contains("stats") || !b["stats"].is_object())
++		{
++			int skill = Int(b, "skill", 3);
++			b["stats"] = NewStats((skill < 0 ? 3 : min(skill, 7)) * 12.5 + 6);
++			b["ownSkill"] = true;
++		}
++	}
 +
 +	json& All()
 +	{
@@ -17473,6 +18072,11 @@ index 0000000..f87a60b
 +			all = json::parse(f, nullptr, false);
 +			if (all.is_discarded() || !all.is_object())
 +				all = json::object();
++			for (auto& list : all)
++				if (list.is_array())
++					for (auto& b : list)
++						if (b.is_object())
++							Upgrade(b);
 +		}
 +		return all;
 +	}
@@ -17493,52 +18097,92 @@ index 0000000..f87a60b
 +
 +	json* Find(int userID, int id)
 +	{
-+		for (auto& b : Of(userID))
-+			if (id > 0 && b.value("id", 0) == id)
-+				return &b;
++		if (userID > 0 && id > 0)
++			for (auto& b : Of(userID))
++				if (Int(b, "id", 0) == id)
++					return &b;
 +		return NULL;
 +	}
 +
-+	// what's kept of an AI player of a room (its team too: whose side it's on when it's put in one again)
++	bool OneSide(CRoom* room) { return CRoomSettings::OneTeamCoop(room->GetSettings()->gameModeId, room->GetSettings()->mapId); }
++
++	// what's kept of an AI player of a room
 +	void Write(json& to, const RoomBot& b)
 +	{
-+		to["name"] = b.name, to["level"] = b.level, to["team"] = b.team;
-+		to["primary"] = b.primary, to["secondary"] = b.secondary, to["melee"] = b.melee, to["character"] = b.character;
++		to["name"] = b.name, to["level"] = b.level;
++		RoomBot now = b;
++		now.KeepSide();
++		for (int s = 0; s < 2; s++)
++		{
++			const BotSide& from = now.side[s];
++			json more = to.contains(SIDES[s]) ? to[SIDES[s]].value("more", json::array()) : json::array();
++			to[SIDES[s]] = Side(from.primary, from.secondary, from.melee, from.character);
++			to[SIDES[s]]["more"] = more;
++		}
++		to["split"] = b.split;
++		to["ownSkill"] = b.ownSkill;
 +		to["skill"] = b.skill, to["preset"] = b.preset, to["wear"] = b.wear;
 +	}
 +
-+	RoomBot Read(const json& from)
++	RoomBot Read(const json& from, int userID, int team)
 +	{
 +		RoomBot b;
-+		b.saved = from.value("id", 0);
-+		b.name = from.value("name", string("Bot"));
-+		b.level = from.value("level", 0);
-+		b.team = from.value("team", 0);
-+		b.primary = from.value("primary", 0), b.secondary = from.value("secondary", 0), b.melee = from.value("melee", 0);
-+		b.character = from.value("character", 0);
-+		b.skill = from.value("skill", b.skill);
-+		b.preset = from.value("preset", 0);
-+		if (from.contains("wear") && from["wear"].is_array())
-+			for (auto& i : from["wear"])
-+				if (i.is_number_integer() && i.get<int>() > 0 && b.wear.size() < WORN)
-+					b.wear.push_back(i.get<int>());
++		b.saved = Int(from, "id", 0);
++		b.savedOf = userID;
++		b.name = Text(from, "name", "Bot");
++		b.level = Int(from, "level", 0);
++		b.team = team;
++		b.split = from.value("split", false);
++		for (int s = 0; s < 2; s++)
++		{
++			const json& side = from[SIDES[s]];
++			b.side[s] = { Int(side, "primary", 0), Int(side, "secondary", 0), Int(side, "melee", 0), Int(side, "character", 0) };
++		}
++		b.TakeSide(true);
++		b.ownSkill = from.value("ownSkill", true);
++		b.skill = b.ownSkill ? OwnSkill(from) : Int(from, "skill", -1);
++		b.preset = Int(from, "preset", 0);
++		for (auto& i : Items(from.value("wear", json::array()), WORN))
++			b.wear.push_back(i.get<int>());
 +		return b;
 +	}
 +
-+	bool InRoom(CRoom* room, int id)
++	bool InRoom(CRoom* room, int userID, int id)
 +	{
 +		for (auto& b : room->GetBots())
-+			if (b.saved == id)
++			if (b.saved == id && b.savedOf == userID)
 +				return true;
 +		return false;
 +	}
 +
-+	// into the room, by its own name: an AI player the server named the same gives it up
-+	const RoomBot* PutIn(CRoom* room, const json& saved)
++	// whose side it plays on: its own wish, else the one asked for, else the one with fewer players
++	int TeamFor(CRoom* room, IUser* host, const json& saved, int asked)
 +	{
-+		RoomBot b = Read(saved);
-+		if (CRoomSettings::OneTeamCoop(room->GetSettings()->gameModeId, room->GetSettings()->mapId))
-+			b.team = RoomTeamNum::CounterTerrorist; // (the side everybody plays on there)
++		const int T = RoomTeamNum::Terrorist, CT = RoomTeamNum::CounterTerrorist;
++		if (OneSide(room))
++			return CT; // (the side everybody plays on there)
++		int with = room->GetUserTeam(host);
++		if (with != T && with != CT)
++			with = CT;
++		string side = Text(saved, "side", "any");
++		if (side == "t" || side == "ct")
++			return side == "t" ? T : CT;
++		if (side == "with" || side == "against")
++			return side == "with" ? with : T + CT - with;
++		if (asked == T || asked == CT)
++			return asked;
++		int more = 0; // Terrorists over Counter-Terrorists
++		for (auto& b : room->GetBots())
++			more += b.team == T ? 1 : -1;
++		for (auto u : room->GetUsers())
++			more += room->GetUserTeam(u) == T ? 1 : -1;
++		return more > 0 ? CT : more < 0 ? T : rand() % 2 ? T : CT;
++	}
++
++	// into the room, by its own name: an AI player the server named the same gives it up
++	const RoomBot* PutIn(CRoom* room, IUser* host, const json& saved, int asked = 0)
++	{
++		RoomBot b = Read(saved, host->GetID(), TeamFor(room, host, saved, asked));
 +		for (auto& other : room->GetBots())
 +			if (other.name == b.name)
 +			{
@@ -17548,6 +18192,38 @@ index 0000000..f87a60b
 +			}
 +		return room->AddBot(b);
 +	}
++
++	// the page's view of one: what's kept, and what follows from it
++	json Shown(const json& b)
++	{
++		json out = b;
++		out["overall"] = (int)(Overall(b) + 0.5);
++		out["plays"] = OwnSkill(b);
++		out["needs"] = LevelNeeds(Int(b, "level", 1));
++		return out;
++	}
++
++	string CleanName(string name)
++	{
++		name.erase(remove_if(name.begin(), name.end(), [](char c) { return (unsigned char)c < 32 || c == '"' || c == '\\' || c == '%'; }), name.end());
++		while (!name.empty() && name[0] == ' ')
++			name.erase(0, 1);
++		size_t end = min<size_t>(name.size(), 24);
++		while (end > 0 && end < name.size() && ((unsigned char)name[end] & 0xc0) == 0x80)
++			end--; // (not through the middle of a letter of several bytes)
++		name.resize(end);
++		while (!name.empty() && name.back() == ' ')
++			name.pop_back();
++		return name;
++	}
++
++	int NewID(const json& mine)
++	{
++		int id = 0;
++		for (auto& x : mine)
++			id = max(id, Int(x, "id", 0));
++		return id + 1;
++	}
 +}
 +
 +int SavedBots::OnRoomCreated(CRoom* room, IUser* host)
@@ -17556,9 +18232,9 @@ index 0000000..f87a60b
 +		return 0;
 +	int n = 0;
 +	for (auto& b : Of(host->GetID()))
-+		if (b.value("auto", false) && !InRoom(room, b.value("id", 0)))
++		if (b.value("auto", false) && !InRoom(room, host->GetID(), Int(b, "id", 0)))
 +		{
-+			if (!PutIn(room, b))
++			if (!PutIn(room, host, b))
 +				break; // (the room is full)
 +			n++;
 +		}
@@ -17567,40 +18243,181 @@ index 0000000..f87a60b
 +	return n;
 +}
 +
++int SavedBots::Fill(CRoom* room, IUser* host, int team, int most, int chance)
++{
++	if (!room || !host || room->GetSettings()->familyBattle)
++		return 0;
++	int userID = host->GetID(), in = 0, n = 0;
++	for (auto& b : room->GetBots())
++		in += b.saved && b.savedOf == userID;
++	vector<const json*> always, rest;
++	for (auto& b : Of(userID))
++		if (!InRoom(room, userID, Int(b, "id", 0)))
++			(b.value("auto", false) ? always : rest).push_back(&b);
++	shuffle(rest.begin(), rest.end(), Dice());
++	for (auto b : always)
++	{
++		if (in + n >= most || !PutIn(room, host, *b, team))
++			break;
++		n++;
++	}
++	int places = room->GetSettings()->maxPlayers - room->GetNumOfPlayers();
++	for (size_t next = 0; places > 0 && next < rest.size() && in + n < most; places--)
++	{
++		if (rand() % 100 >= chance)
++			continue; // (this place is for one of the server's)
++		if (!PutIn(room, host, *rest[next++], team))
++			break;
++		n++;
++	}
++	if (n)
++		Logger().Info("SavedBots: Fill room brings %d of user %d's own AI players to room %d\n", n, userID, room->GetID());
++	return n;
++}
++
 +void SavedBots::OnBotChanged(IUser* host, CRoom* room, const RoomBot& bot)
 +{
-+	if (json* b = host && bot.saved ? Find(host->GetID(), bot.saved) : NULL)
++	if (json* b = host && room && bot.saved && bot.savedOf == host->GetID() ? Find(host->GetID(), bot.saved) : NULL)
 +	{
-+		int team = b->value("team", 0);
 +		Write(*b, bot);
-+		if (CRoomSettings::OneTeamCoop(room->GetSettings()->gameModeId, room->GetSettings()->mapId))
-+			(*b)["team"] = team; // (everybody is on the same side there)
 +		Save();
 +	}
 +}
 +
-+void SavedBots::OnMatchEnd(int hostID, const vector<RoomBot>& bots)
++void SavedBots::Refresh(CRoom* room, bool tell)
 +{
-+	bool changed = false;
++	vector<RoomBot> all = room->GetBots();
++	for (auto& x : all)
++	{
++		json* b = x.saved ? Find(x.savedOf, x.saved) : NULL;
++		if (!b)
++			continue;
++		json here = *b;
++		Write(here, x);
++		if (x.ownSkill)
++			here["skill"] = (*b)["skill"];
++		if (here == *b)
++			continue;
++		RoomBot now = Read(*b, x.savedOf, x.team);
++		now.id = x.id;
++		if (tell)
++			room->UpdateBot(now);
++		else if (RoomBot* cur = room->FindBot(x.id))
++			*cur = now;
++	}
++}
++
++void SavedBots::ForMatch(const RoomBot& bot, json& out)
++{
++	RoomBot now = bot;
++	now.KeepSide();
++	const char* const NAMES[] = { "T", "CT" };
++	for (int s = 0; s < 2; s++) // (the one it isn't on now: teams swap sides in some modes)
++	{
++		string side = NAMES[s];
++		out["primary" + side] = now.side[s].primary, out["secondary" + side] = now.side[s].secondary;
++		out["melee" + side] = now.side[s].melee, out["character" + side] = now.side[s].character;
++	}
++	json* b = Find(bot.savedOf, bot.saved);
++	if (!b)
++		return;
++	out["own"] = 1;
++	out["style"] = Int(*b, "style", 0);
++	out["changes"] = Int(*b, "changes", 0);
++	double all = Overall(*b);
++	out["ownSkill"] = bot.ownSkill ? 1 : 0;
++	out["overall"] = (int)(all + 0.5);
++	for (const char* s : STATS)
++		out[s] = (int)(Stat(*b, s) + 0.5);
++	for (int s = 0; s < 2; s++)
++		out["more" + string(NAMES[s])] = Items((*b)[SIDES[bot.split ? s : 1]].value("more", json::array()), MORE);
++}
++
++void SavedBots::MatchBegins()
++{
++	g_Did.clear();
++	g_Seconds = 0;
++}
++
++void SavedBots::MatchStats(const json& in)
++{
++	if (!in.is_object() || !in.contains("bots") || !in["bots"].is_array())
++		return;
++	g_Seconds = max(0, Int(in, "seconds", 0));
++	for (auto& b : in["bots"])
++		if (b.is_object() && g_Did.size() < 64)
++			g_Did[Text(b, "name", "")] = { max(0, Int(b, "kills", 0)), max(0, Int(b, "deaths", 0)) };
++}
++
++void SavedBots::OnMatchEnd(const vector<RoomBot>& bots, int hostTeam, bool hostWon, int people, IUser* host)
++{
++	int changed = 0;
++	string better;
 +	for (auto& bot : bots)
-+		if (json* b = bot.saved ? Find(hostID, bot.saved) : NULL)
++	{
++		json* b = Find(bot.savedOf, bot.saved);
++		if (!b)
++			continue;
++		auto it = g_Did.find(bot.name);
++		Did did = it == g_Did.end() ? Did() : it->second;
++		bool won = bot.team == hostTeam ? hostWon : !hostWon;
++		// how much of a match it was: ten minutes are one, never more than two (matches without end don't come here)
++		double match = g_Seconds > 0 ? min(2.0, g_Seconds / 600.0) : 0.5;
++		if (match < 0.1)
++			continue;
++		double kills = min(did.kills, 40) / match, deaths = min(did.deaths, 40) / match, kd = min(3.0, (did.kills + 1.0) / (did.deaths + 1.0));
++		const double worth[STAT_COUNT] = {
++			0.6 + kd / 3,                                   // reflexes: who shoots first
++			0.5 + min(1.0, kills / 20),                     // aim
++			0.5 + min(1.0, kills / 25),                     // recoil
++			0.6 + (won ? 0.5 : 0.0) + kd * 0.15,            // thinking: staying alive, winning
++			0.5 + (people > 1 ? 0.5 : 0.2) + (won ? 0.2 : 0.0), // communication: with people
++			0.5 + min(1.0, deaths / 15),                    // toughness
++		};
++		json gained = json::object();
++		for (int i = 0; i < STAT_COUNT; i++)
 +		{
-+			// a level more every other match, up to the players' last one
-+			int n = b->value("matches", 0) + 1;
-+			(*b)["matches"] = n;
-+			if (n % 2 == 0 && b->value("level", 1) < 250)
-+				(*b)["level"] = b->value("level", 1) + 1;
-+			changed = true;
++			json& s = (*b)["stats"][STATS[i]];
++			if (!s.is_array() || s.size() < 2)
++				continue;
++			double is = s[0].get<double>(), top = s[1].get<double>();
++			double by = Round1(max(0.0, min(top - is, max(0.1, (top - is) * 0.035 * match * worth[i] * Draw(0.6, 1.4)))));
++			if (by <= 0)
++				continue;
++			s[0] = Round1(is + by);
++			gained[STATS[i]] = by;
 +		}
-+	if (changed)
-+		Save();
++		int level = max(1, Int(*b, "level", 1)), was = level;
++		int exp = Int(*b, "exp", 0) + (int)(20 * match) + 3 * min(did.kills, 40) + (won ? 20 : 0);
++		while (level < TOP_LEVEL && exp >= LevelNeeds(level))
++			exp -= LevelNeeds(level), level++;
++		(*b)["level"] = level, (*b)["exp"] = level < TOP_LEVEL ? exp : 0;
++		(*b)["matches"] = Int(*b, "matches", 0) + 1;
++		(*b)["wins"] = Int(*b, "wins", 0) + (won ? 1 : 0);
++		(*b)["kills"] = Int(*b, "kills", 0) + did.kills, (*b)["deaths"] = Int(*b, "deaths", 0) + did.deaths;
++		(*b)["last"] = { { "kills", did.kills }, { "deaths", did.deaths }, { "won", won }, { "gained", gained } };
++		if (level > was && better.size() < 90)
++			better += (better.empty() ? "" : ", ") + Text(*b, "name", "Bot") + " " + to_string(level);
++		changed++;
++	}
++	if (!changed)
++		return;
++	Save();
++	Logger().Info("SavedBots: %d AI players of their own played %d s and got better (levels: %s)\n", changed, g_Seconds, better.empty() ? "none" : better.c_str());
++	if (host && host->GetExtendedSocket() && !better.empty())
++		g_PacketManager.SendUMsgNoticeMessageInChat(host->GetExtendedSocket(), "Your AI players level up: " + better);
 +}
 +
 +json SavedBots::Api(IUser* user, const string& method, const string& body, int& status)
 +{
 +	int userID = user->GetID();
 +	json& mine = Of(userID);
-+	auto list = [&]() { return json{ { "bots", mine }, { "most", MOST } }; };
++	auto list = [&](int one = 0) {
++		json bots = json::array();
++		for (auto& b : mine)
++			bots.push_back(Shown(b));
++		return json{ { "bots", bots }, { "most", MOST }, { "stats", STATS }, { "one", one }, { "top", TOP_LEVEL } };
++	};
 +	auto fail = [&](int code, const string& message) {
 +		status = code;
 +		return json{ { "error", message } };
@@ -17610,92 +18427,180 @@ index 0000000..f87a60b
 +	json in = json::parse(body, nullptr, false);
 +	if (in.is_discarded() || !in.is_object())
 +		return fail(400, "Invalid request.");
-+	string action = in.value("action", "");
++	string action = Text(in, "action", "");
 +	CRoom* room = static_cast<CRoom*>(user->GetCurrentRoom());
 +	bool editable = room && room->CanManage(user) && room->GetStatus() == RoomStatus::STATUS_WAITING;
++	const string full = va("You have %d AI players of your own already: delete one first.", (int)MOST);
 +	if (action == "save") // {bot: its number in the room}: one more of mine
 +	{
-+		RoomBot* b = editable ? room->FindBot(in.value("bot", 0)) : NULL;
++		RoomBot* b = editable ? room->FindBot(Int(in, "bot", 0)) : NULL;
 +		if (!b)
 +			return fail(409, "That AI player isn't in a room of yours that is waiting.");
-+		if (json* had = Find(userID, b->saved))
++		json* had = b->savedOf == userID ? Find(userID, b->saved) : NULL;
++		int id = b->saved;
++		if (had)
 +			Write(*had, *b);
 +		else
 +		{
 +			if (mine.size() >= MOST)
-+				return fail(409, va("You have %d AI players of your own already: delete one first.", (int)MOST));
-+			int id = 0;
-+			for (auto& x : mine)
-+				id = max(id, x.value("id", 0));
-+			json one = { { "id", id + 1 }, { "auto", false }, { "matches", 0 } };
-+			b->saved = id + 1;
-+			b->autoName = false;
++				return fail(409, full);
++			id = NewID(mine);
++			json one = { { "id", id }, { "auto", false }, { "matches", 0 }, { "side", "any" } };
++			one["stats"] = NewStats((b->skill < 0 ? 3 : b->skill) * 12.5 + 6);
++			b->saved = id, b->savedOf = userID;
++			b->autoName = false, b->ownSkill = true;
 +			Write(one, *b);
++			b->skill = OwnSkill(one);
 +			mine.push_back(one);
 +		}
 +		Save();
-+		return list();
++		return list(id);
 +	}
-+	int id = in.value("id", 0);
++	if (action == "create") // {name}: a new one, at the beginning of its career
++	{
++		if (mine.size() >= MOST)
++			return fail(409, full);
++		string name = CleanName(Text(in, "name", ""));
++		if (name.empty())
++			return fail(400, "Give it a name.");
++		int id = NewID(mine);
++		json one = { { "id", id }, { "name", name }, { "level", 1 }, { "auto", false }, { "matches", 0 }, { "side", "any" }, { "split", false },
++			{ "ownSkill", true }, { "skill", 2 }, { "preset", 0 }, { "wear", json::array() }, { "style", 0 }, { "changes", 0 } };
++		one["t"] = one["ct"] = Side(0, 0, 0, 0);
++		one["stats"] = NewStats(30);
++		mine.push_back(one);
++		Save();
++		return list(id);
++	}
++	int id = Int(in, "id", 0);
 +	json* b = Find(userID, id);
 +	if (!b)
 +		return fail(404, "No such AI player.");
 +	if (action == "auto")
 +		(*b)["auto"] = in.value("on", false);
++	else if (action == "update") // {id, and what changes}
++	{
++		if (in.contains("name"))
++		{
++			string name = CleanName(Text(in, "name", ""));
++			if (name.empty())
++				return fail(400, "Give it a name.");
++			(*b)["name"] = name;
++		}
++		string side = Text(in, "side", "");
++		if (side == "any" || side == "with" || side == "against" || side == "t" || side == "ct")
++			(*b)["side"] = side;
++		if (in.contains("split") && in["split"].is_boolean())
++		{
++			(*b)["split"] = in["split"];
++			if (!in["split"].get<bool>())
++				for (const char* k : { "primary", "secondary", "melee", "more" })
++					(*b)["t"][k] = (*b)["ct"][k];
++		}
++		for (const char* s : SIDES)
++			if (in.contains(s) && in[s].is_object())
++				for (auto k : { "primary", "secondary", "melee", "character", "more" })
++					if (in[s].contains(k))
++					{
++						json v = string(k) == "more" ? Items(in[s][k], MORE) : json(max(string(k) == "character" ? 0 : -1, Int(in[s], k, 0)));
++						(*b)[s][k] = v;
++						if (!b->value("split", false) && string(k) != "character")
++							(*b)["t"][k] = v, (*b)["ct"][k] = v;
++					}
++		if (in.contains("wear"))
++			(*b)["wear"] = Items(in["wear"], WORN);
++		if (in.contains("style"))
++			(*b)["style"] = max(0, min(5, Int(in, "style", 0)));
++		if (in.contains("changes"))
++			(*b)["changes"] = max(0, min(3, Int(in, "changes", 0)));
++		if (in.contains("skill")) // (-2: as good as it is)
++		{
++			int skill = max(-2, min(7, Int(in, "skill", -2)));
++			(*b)["ownSkill"] = skill == -2;
++			(*b)["skill"] = skill == -2 ? OwnSkill(*b) : skill;
++		}
++		// the one that's in the room of now changes too
++		if (editable)
++			for (auto& x : room->GetBots())
++				if (x.saved == id && x.savedOf == userID)
++				{
++					RoomBot now = Read(*b, userID, x.team);
++					now.id = x.id;
++					room->UpdateBot(now);
++					break;
++				}
++	}
 +	else if (action == "join")
 +	{
 +		if (!editable)
 +			return fail(409, "Only the room's host can add AI players, before the match starts.");
-+		if (InRoom(room, id))
-+			return fail(409, b->value("name", string("It")) + " is in the room already.");
-+		if (!PutIn(room, *b))
++		if (InRoom(room, userID, id))
++			return fail(409, Text(*b, "name", "It") + " is in the room already.");
++		if (!PutIn(room, user, *b))
 +			return fail(409, "The room is full.");
 +		g_PacketManager.SendRoomUpdateSettings(user->GetExtendedSocket(), room->GetSettings(), 0, ROOM_LOWMID_BOT);
-+		return list();
++		return list(id);
 +	}
 +	else if (action == "delete")
 +	{
 +		if (room) // (the one of the room stays there, as any other)
 +			for (auto& x : room->GetBots())
-+				if (x.saved == id)
++				if (x.saved == id && x.savedOf == userID)
 +				{
-+					room->FindBot(x.id)->saved = 0;
++					RoomBot* r = room->FindBot(x.id);
++					r->saved = r->savedOf = 0;
 +					break;
 +				}
-+		mine.erase(remove_if(mine.begin(), mine.end(), [&](const json& x) { return x.value("id", 0) == id; }), mine.end());
++		mine.erase(remove_if(mine.begin(), mine.end(), [&](const json& x) { return Int(x, "id", 0) == id; }), mine.end());
++		id = 0;
 +	}
 +	else
 +		return fail(400, "Unknown action.");
 +	Save();
-+	return list();
++	return list(id);
 +}
 diff --git a/src/manager/savedbots.h b/src/manager/savedbots.h
 new file mode 100644
-index 0000000..e85ef51
+index 0000000..7c76819
 --- /dev/null
 +++ b/src/manager/savedbots.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,37 @@
 +#pragma once
 +
 +#include <nlohmann/json.hpp>
++#include <string>
++#include <vector>
 +
 +class CRoom;
 +class IUser;
 +struct RoomBot;
 +
-+// Offline build: a player's own AI players (the AI Players page, "My AI players"): each with its name, looks, accessories,
-+// weapons and skill for good (Data/SavedBots.json, per account), to put in any room, or in every one the player makes.
-+// Asked for on Discord (2026-12-26), after Loner-Strike's AI friends.
++// Offline build: a player's own AI players (the "My AI players" page): each with its name, looks, accessories, weapons for each side,
++// way of playing and abilities for good (Data/SavedBots.json, per account), to put in any room, or in every one the player makes.
++// Asked for on Discord (2026-12-26 and 28: persistent AI friends, by Kannibal), after Loner-Strike's bot friends; written from scratch.
++//
++// Six abilities, 0..99, each with what it is now and the most this one can reach (drawn once: everybody is good at something and bad at
++// something else): reflexes, aim, recoil, thinking, communication, toughness. Matches bring them nearer to their most, less each time.
 +namespace SavedBots
 +{
-+	// GET /api/savedbots: the list; POST {action: save|join|auto|delete|update, ...}
++	// GET /api/savedbots: the list; POST {action: save|create|update|join|auto|delete, ...}
 +	nlohmann::json Api(IUser* user, const std::string& method, const std::string& body, int& status);
 +	// a room its host has just made: the ones that always come
 +	int OnRoomCreated(CRoom* room, IUser* host);
++	// Fill room: the host's own first, those that always come and then the rest in any order, as many as `most` in the room and each place
++	// with that chance (0..100) of being for one of them. team: 1 T, 2 CT, 0: theirs. How many came in
++	int Fill(CRoom* room, IUser* host, int team, int most, int chance);
 +	// the host changed an AI player of the room: if it's one of theirs, it stays so
 +	void OnBotChanged(IUser* host, CRoom* room, const RoomBot& bot);
-+	// a match of this host's room ended: its AI players have one more
-+	void OnMatchEnd(int hostID, const std::vector<RoomBot>& bots);
++	// what the player changed on their page while a match was being played, for the room's copies too. tell: the clients see it now
++	void Refresh(CRoom* room, bool tell);
++	// what the game needs of one of them, for GET /api/matchbots
++	void ForMatch(const RoomBot& bot, nlohmann::json& out);
++	// POST /api/matchstats, from the game: {seconds, bots: [{name, kills, deaths}]} so far
++	void MatchStats(const nlohmann::json& in);
++	void MatchBegins();
++	// a match ended: what they did makes them better. won: the host's team won; people: how many played
++	void OnMatchEnd(const std::vector<RoomBot>& bots, int hostTeam, bool won, int people, IUser* host);
 +}
 diff --git a/src/manager/scenariotx.cpp b/src/manager/scenariotx.cpp
 new file mode 100644
@@ -25334,10 +26239,10 @@ index c7d2bdb..1dc6eeb 100644
 +extern CVoxelManager g_VoxelManager;
 diff --git a/src/manager/warbondmanager.cpp b/src/manager/warbondmanager.cpp
 new file mode 100644
-index 0000000..71111a7
+index 0000000..2027467
 --- /dev/null
 +++ b/src/manager/warbondmanager.cpp
-@@ -0,0 +1,2148 @@
+@@ -0,0 +1,2166 @@
 +#include "manager/roommods.h"
 +#include "room/roomsize.h"
 +#include "supplyboxes.h"
@@ -25345,6 +26250,7 @@ index 0000000..71111a7
 +#include "familynet.h"
 +#include "channelmanager.h"
 +#include "guestprofile.h"
++#include "remotepages.h"
 +#include "transfer.h"
 +#include "redeemcodes.h"
 +#include "warbondmanager.h"
@@ -25547,6 +26453,10 @@ index 0000000..71111a7
 + */
 +WebResponse CWarbondManager::OnApiRequest(const WebRequest& req)
 +{
++	// a page of a player who is in another PC's room: their profile is there
++	if (RemotePages::Wanted(req))
++		return RemotePages::Ask(req);
++
 +	// a bad request must never take the server down: errors become an error answer (and a log line)
 +	g_ServerCriticalSection.Enter();
 +	g_UserDatabase.BeginTogether(); // what it writes, in one go
@@ -25591,7 +26501,7 @@ index 0000000..71111a7
 +	WebResponse resp;
 +	json result;
 +
-+	IUser* user = FindWebUser(req.clientIP);
++	IUser* user = req.asUser ? g_UserManager.GetUserById(req.asUser) : FindWebUser(req.clientIP);
 +	if (req.method == "GET" && req.path == "/api/matchkicks")
 +	{
 +		// for botassist.asi in the host's game: the AI players people took the place of during the match (room.h)
@@ -25608,6 +26518,7 @@ index 0000000..71111a7
 +				{ "melee", b.melee }, { "character", b.character }, { "skill", b.skill } };
 +			if (!b.wear.empty())
 +				bot["wear"] = b.wear;
++			SavedBots::ForMatch(b, bot);
 +			for (auto& p : presets)
 +				if (b.preset && p.value("id", 0) == b.preset)
 +				{
@@ -25637,6 +26548,12 @@ index 0000000..71111a7
 +			result["gdmPool"] = g_LastMatchOptions.gdmWeapons == 8 ? RoomOptionsPage::GdmPool(g_LastMatchHostID, g_LastMatchOptions.gdmFilter) : "";
 +		}
 +		result["weaponFilter"] = WeaponFilterMatch(g_LastMatchHostID, mine ? g_LastMatchOptions.allowFilter : 0, mine ? g_LastMatchOptions.banFilter : 0);
++	}
++	else if (req.method == "POST" && req.path == "/api/matchstats")
++	{
++		// from botassist.asi: what the AI players of the running match have done so far (savedbots.h)
++		SavedBots::MatchStats(json::parse(req.body, nullptr, false));
++		result = { { "ok", true } };
 +	}
 +	else if (req.method == "GET" && req.path == "/api/moditems")
 +	{
@@ -25732,8 +26649,8 @@ index 0000000..71111a7
 +		resp.status = 403;
 +		string host;
 +		if (GuestProfiles::AwayOnHost(host))
-+			result = { { "error", "You're playing on " + host + "'s server right now. Your shop, missions and profile pages open "
-+				"on your own server: what you earn over there is added to your account after every match. Type /home in the lobby chat to come back." } };
++			result = { { "error", "You're playing on " + host + "'s server right now. The shop, missions, Craft and profile work from "
++				"there; this one (gift codes, friends, your family, your characters, your maps) opens on your own server. Type /home in the lobby chat to come back." } };
 +		else
 +			result = { { "error", "No logged in character for this computer." } };
 +	}
@@ -26073,6 +26990,8 @@ index 0000000..71111a7
 +		return { { "error", "You are not in a room." } };
 +	}
 +	bool host = room->CanManage(user);
++	if (room->GetStatus() == RoomStatus::STATUS_WAITING)
++		SavedBots::Refresh(room, true);
 +	if (req.method == "POST")
 +	{
 +		json body = json::parse(req.body, nullptr, false);
@@ -26118,6 +27037,8 @@ index 0000000..71111a7
 +			b.secondary = body.value("secondary", b.secondary);
 +			b.melee = body.value("melee", b.melee);
 +			b.character = body.value("character", b.character);
++			if (body.contains("skill"))
++				b.ownSkill = false;
 +			b.skill = body.value("skill", b.skill);
 +			b.preset = body.value("preset", b.preset);
 +			if (body.contains("wear") && body["wear"].is_array())
@@ -26135,6 +27056,8 @@ index 0000000..71111a7
 +			if (count < 1)
 +				count = 1;
 +			int added = 0;
++			if (action == "fill") // (the player's own AI players first)
++				added = SavedBots::Fill(room, user, body.value("team", 0), room->GetOptions().mineMost, room->GetOptions().mineChance);
 +			for (int i = 0; i < count; i++)
 +			{
 +				RoomBot b;
@@ -26185,7 +27108,7 @@ index 0000000..71111a7
 +	for (auto& b : room->GetBots())
 +		bots.push_back({ { "id", b.id }, { "name", b.name }, { "level", b.level }, { "team", b.team }, { "primary", b.primary },
 +			{ "secondary", b.secondary }, { "melee", b.melee }, { "character", b.character }, { "skill", b.skill },
-+			{ "preset", b.preset }, { "wear", b.wear }, { "saved", b.saved } });
++			{ "preset", b.preset }, { "wear", b.wear }, { "saved", b.saved }, { "ownSkill", b.ownSkill } });
 +	// the people on each team, for Scramble teams (they count, only the AI players move)
 +	int ct = 0, t = 0;
 +	for (auto u : room->GetUsers())
@@ -27488,10 +28411,10 @@ index 0000000..71111a7
 +}
 diff --git a/src/manager/warbondmanager.h b/src/manager/warbondmanager.h
 new file mode 100644
-index 0000000..2ca9e14
+index 0000000..85a1bb3
 --- /dev/null
 +++ b/src/manager/warbondmanager.h
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,164 @@
 +#pragma once
 +
 +#include <string>
@@ -27611,11 +28534,12 @@ index 0000000..2ca9e14
 +	// what two of them (0: none) leave unsold in a match: {banned: [item ids], allowPrimary, allowSecondary, allowMelee, none: bits}
 +	nlohmann::json WeaponFilterMatch(int userID, int allowID, int banID);
 +
++	WebResponse OnApiRequest(const WebRequest& req); // (also for a guest's pages: remotepages.cpp)
++	IUser* FindWebUser(const std::string& ip);
++
 +private:
 +	bool LoadConfig();
-+	WebResponse OnApiRequest(const WebRequest& req);
 +	WebResponse HandleApiRequest(const WebRequest& req);
-+	IUser* FindWebUser(const std::string& ip);
 +	static int RebuyCost(int cost);
 +	nlohmann::json BuildState(IUser* user);
 +	nlohmann::json Unlock(IUser* user, int warbondID, int itemID, int quantity, int& status, int again = 0);
@@ -28950,10 +29874,10 @@ index 0000000..10c95ad
 +}
 diff --git a/src/net/webserver.h b/src/net/webserver.h
 new file mode 100644
-index 0000000..3f1933a
+index 0000000..2bb5681
 --- /dev/null
 +++ b/src/net/webserver.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,57 @@
 +#pragma once
 +
 +#include <string>
@@ -28970,6 +29894,7 @@ index 0000000..3f1933a
 +	std::string contentType;
 +	std::string headers; // raw header lines, for logging
 +	std::string body;
++	int asUser = 0; // offline build: a page of this guest, whose PC passed it on (manager/remotepages.h); 0: the player of this PC
 +};
 +
 +struct WebResponse
@@ -29205,7 +30130,7 @@ index 0000000..1f907f1
 +	}
 +}
 diff --git a/src/room/gamematch.cpp b/src/room/gamematch.cpp
-index 65418d8..db9850f 100644
+index 65418d8..c52fcd1 100644
 --- a/src/room/gamematch.cpp
 +++ b/src/room/gamematch.cpp
 @@ -1,4 +1,6 @@
@@ -29727,7 +30652,7 @@ index 65418d8..db9850f 100644
  }
  
  void CGameMatch::OnKiteKill(IUser* user)
-@@ -425,15 +777,126 @@ void CGameMatch::OnKiteKill(IUser* user)
+@@ -425,15 +777,132 @@ void CGameMatch::OnKiteKill(IUser* user)
  	if (!stat)
  		return;
  
@@ -29818,7 +30743,13 @@ index 65418d8..db9850f 100644
 +	}
 +
 +	if (m_pParentRoom->GetHostUser() && !m_bHostLeft) // (theirs, and they left before the end)
-+		SavedBots::OnMatchEnd(m_pParentRoom->GetHostUser()->GetID(), static_cast<CRoom*>(m_pParentRoom)->GetBots());
++	{
++		IUser* host = m_pParentRoom->GetHostUser();
++		bool won = false;
++		for (auto stat : m_UserStats)
++			won = won || (stat->m_pUser == host && PlayerWon(stat));
++		SavedBots::OnMatchEnd(static_cast<CRoom*>(m_pParentRoom)->GetBots(), m_pParentRoom->GetUserTeam(host), won, (int)m_UserStats.size(), host);
++	}
 +
 +	// offline build: Family EXP, points and achievements (manager/familymanager.cpp)
 +	{
@@ -29855,7 +30786,7 @@ index 65418d8..db9850f 100644
  }
  
  int CGameMatch::GetExpCoefficient()
-@@ -532,7 +995,6 @@ void CGameMatch::CalculateGameResult()
+@@ -532,7 +1001,6 @@ void CGameMatch::CalculateGameResult()
  	CalculateFirstPlace();
  
  	int expCoef = GetExpCoefficient();
@@ -29863,7 +30794,7 @@ index 65418d8..db9850f 100644
  
  	for (auto stat : m_UserStats)
  	{
-@@ -540,9 +1002,41 @@ void CGameMatch::CalculateGameResult()
+@@ -540,9 +1008,41 @@ void CGameMatch::CalculateGameResult()
  
  		// calc exp
  		stat->m_nExpEarned = stat->m_nKills > 0 ? expCoef * stat->m_nKills : expCoef;
@@ -29908,7 +30839,7 @@ index 65418d8..db9850f 100644
  
  		// calc bonus exp/points
  		auto bonusPercentageClass = find_if(g_pServerConfig->gameMatch.bonusPercentageClasses.begin(), g_pServerConfig->gameMatch.bonusPercentageClasses.end(),
-@@ -601,9 +1095,33 @@ void CGameMatch::CalculateGameResult()
+@@ -601,9 +1101,33 @@ void CGameMatch::CalculateGameResult()
  			}
  		}
  
@@ -29944,7 +30875,7 @@ index 65418d8..db9850f 100644
  		}
  		if (stat->m_nPointsEarned > 9999)
  		{
-@@ -623,9 +1141,14 @@ void CGameMatch::ApplyGameResult()
+@@ -623,9 +1147,14 @@ void CGameMatch::ApplyGameResult()
  
  		int totalPoints = stat->m_nPointsEarned + stat->m_nBonusPointsEarned;
  		user->UpdatePoints(totalPoints);
@@ -29962,7 +30893,7 @@ index 65418d8..db9850f 100644
  	}
  }
  
-@@ -699,6 +1222,8 @@ int GetZbsMapSeason(int mapID)
+@@ -699,6 +1228,8 @@ int GetZbsMapSeason(int mapID)
  
  void CGameMatch::OnZBSWin()
  {
@@ -30070,11 +31001,12 @@ index 68a4dc7..5b7bf38 100644
  	int m_nTerWinCount;
  	int m_nFirstPlaceUserId;
 diff --git a/src/room/room.cpp b/src/room/room.cpp
-index 616959e..e1d0a06 100644
+index 616959e..598f419 100644
 --- a/src/room/room.cpp
 +++ b/src/room/room.cpp
-@@ -1,5 +1,10 @@
+@@ -1,5 +1,11 @@
  #include "room.h"
++#include "manager/savedbots.h"
 +#include "room/botnames.h"
 +#include "room/roomsize.h"
 +#include "manager/transfer.h"
@@ -30084,7 +31016,7 @@ index 616959e..e1d0a06 100644
  #include "manager/packetmanager.h"
  #include "manager/dedicatedservermanager.h"
  #include "manager/userdatabase.h"
-@@ -7,6 +12,8 @@
+@@ -7,6 +13,8 @@
  #include "common/utils.h"
  
  #include "user/userinventoryitem.h"
@@ -30093,7 +31025,7 @@ index 616959e..e1d0a06 100644
  
  using namespace std;
  
-@@ -57,11 +64,10 @@ void CRoom::Shutdown()
+@@ -57,11 +65,10 @@ void CRoom::Shutdown()
  
  int CRoom::GetNumOfPlayers()
  {
@@ -30107,7 +31039,7 @@ index 616959e..e1d0a06 100644
  }
  
  int CRoom::GetFreeSlots()
-@@ -115,9 +121,64 @@ void CRoom::RemoveUser(IUser* targetUser)
+@@ -115,9 +122,64 @@ void CRoom::RemoveUser(IUser* targetUser)
  	targetUser->SetCurrentRoom(NULL);
  }
  
@@ -30173,7 +31105,7 @@ index 616959e..e1d0a06 100644
  }
  
  RoomTeamNum CRoom::GetUserTeam(IUser* user)
-@@ -239,6 +300,483 @@ void CRoom::SetStatus(RoomStatus newStatus)
+@@ -239,6 +301,493 @@ void CRoom::SetStatus(RoomStatus newStatus)
  void CRoom::SendJoinNewRoom(IUser* user)
  {
  	g_PacketManager.SendRoomCreateAndJoin(user->GetExtendedSocket(), this);
@@ -30228,7 +31160,7 @@ index 616959e..e1d0a06 100644
 +{
 +	SetNewBotSkill(skill);
 +	for (auto& b : m_Bots)
-+		if (!b.saved || b.skill < 0) // (the host's own AI players keep theirs: savedbots.h)
++		if (!b.saved || (b.skill < 0 && !b.ownSkill)) // (the host's own AI players keep theirs: savedbots.h)
 +			b.skill = ResolveBotSkill(BOT_SKILL_ROOM_DEFAULT);
 +}
 +
@@ -30363,6 +31295,7 @@ index 616959e..e1d0a06 100644
 +	if (bot.team != RoomTeamNum::Terrorist && bot.team != RoomTeamNum::CounterTerrorist)
 +		bot.team = RoomTeamNum::CounterTerrorist;
 +
++	bot.KeepSide();
 +	m_Bots.push_back(bot);
 +	for (auto u : m_Users)
 +		SendBotTo(u, m_Bots.back(), m_pHostUser ? m_pHostUser : u);
@@ -30393,6 +31326,13 @@ index 616959e..e1d0a06 100644
 +		return false;
 +	RoomBot was = *cur;
 +	*cur = bot;
++	if (was.team != cur->team && cur->split == was.split)
++	{
++		was.KeepSide();
++		cur->side[0] = was.side[0], cur->side[1] = was.side[1];
++		cur->TakeSide(); // (what it has for the side it goes to)
++	}
++	cur->KeepSide();
 +	cur->autoName = was.autoName && was.name == cur->name;
 +	cur->skill = ResolveBotSkill(cur->skill);
 +	if (cur->name.empty())
@@ -30493,7 +31433,9 @@ index 616959e..e1d0a06 100644
 +	int hostTeam = runner ? GetUserTeam(runner) : RoomTeamNum::CounterTerrorist;
 +	if (hostTeam != RoomTeamNum::Terrorist && hostTeam != RoomTeamNum::CounterTerrorist)
 +		hostTeam = RoomTeamNum::CounterTerrorist;
++	SavedBots::Refresh(this, false);
 +	g_LastMatchBots = m_Bots;
++	SavedBots::MatchBegins();
 +	g_LastMatchMode = m_pSettings->gameModeId;
 +	g_LastMatchHostTeam = hostTeam;
 +	g_LastMatchHostID = runner ? runner->GetID() : 0;
@@ -30657,7 +31599,7 @@ index 616959e..e1d0a06 100644
  }
  
  void CRoom::UpdateSettings(CRoomSettings& newSettings)
-@@ -564,6 +1102,13 @@ void CRoom::UpdateSettings(CRoomSettings& newSettings)
+@@ -564,6 +1113,13 @@ void CRoom::UpdateSettings(CRoomSettings& newSettings)
  	if (newSettings.highFlag & ROOM_HIGH_UNK77) {
  		m_pSettings->unk77 = newSettings.unk77;
  	}
@@ -30671,7 +31613,7 @@ index 616959e..e1d0a06 100644
  }
  
  void CRoom::OnUserMessage(CReceivePacket* msg, IUser* user)
-@@ -575,6 +1120,9 @@ void CRoom::OnUserMessage(CReceivePacket* msg, IUser* user)
+@@ -575,6 +1131,9 @@ void CRoom::OnUserMessage(CReceivePacket* msg, IUser* user)
  
  	Logger().Info("User '%s' write to room chat: '%s'\n", senderName.c_str(), message.c_str());
  
@@ -30681,7 +31623,7 @@ index 616959e..e1d0a06 100644
  	CUserCharacterExtended characterExtended = user->GetCharacterExtended(EXT_UFLAG_GAMEMASTER);
  	if (characterExtended.gameMaster && m_pHostUser == user)
  	{
-@@ -681,12 +1229,17 @@ void CRoom::OnUserMessage(CReceivePacket* msg, IUser* user)
+@@ -681,12 +1240,17 @@ void CRoom::OnUserMessage(CReceivePacket* msg, IUser* user)
  			{
  				if (isNumber(results[1]))
  				{
@@ -30700,7 +31642,7 @@ index 616959e..e1d0a06 100644
  				}
  				else
  				{
-@@ -702,12 +1255,18 @@ void CRoom::OnUserMessage(CReceivePacket* msg, IUser* user)
+@@ -702,12 +1266,18 @@ void CRoom::OnUserMessage(CReceivePacket* msg, IUser* user)
  		}
  		else if (!message.find("/help"))
  		{
@@ -30720,7 +31662,7 @@ index 616959e..e1d0a06 100644
  	for (auto userDest : m_Users)
  	{
  		CUserCharacterExtended characterExtendedDest = userDest->GetCharacterExtended(EXT_UFLAG_BANSETTINGS);
-@@ -741,17 +1300,17 @@ void CRoom::OnUserTeamMessage(CReceivePacket* msg, IUser* user)
+@@ -741,17 +1311,17 @@ void CRoom::OnUserTeamMessage(CReceivePacket* msg, IUser* user)
  void CRoom::OnGameStart()
  {
  	SetStatus(RoomStatus::STATUS_INGAME);
@@ -30741,7 +31683,7 @@ index 616959e..e1d0a06 100644
  				UserGameJoin(u);
  		}
  	}
-@@ -909,23 +1468,43 @@ void CRoom::CheckForHostItems()
+@@ -909,23 +1479,43 @@ void CRoom::CheckForHostItems()
  		g_PacketManager.SendRoomUpdateSettings(u->GetExtendedSocket(), m_pSettings, 0, ROOM_LOWMID_C4TIMER);
  	}
  
@@ -30794,7 +31736,7 @@ index 616959e..e1d0a06 100644
  	}
  
  	if (m_Users.size() > 0)
-@@ -935,6 +1514,18 @@ void CRoom::OnUserRemoved(IUser* user)
+@@ -935,6 +1525,18 @@ void CRoom::OnUserRemoved(IUser* user)
  		{
  			FindAndUpdateNewHost();
  		}
@@ -30813,7 +31755,7 @@ index 616959e..e1d0a06 100644
  	}
  	else
  	{
-@@ -970,22 +1561,12 @@ void CRoom::UpdateHost(IUser* newHost)
+@@ -970,22 +1572,12 @@ void CRoom::UpdateHost(IUser* newHost)
  	CheckForHostItems();
  	ClearKickedUsers();
  
@@ -30838,7 +31780,7 @@ index 616959e..e1d0a06 100644
  		{
  			m_pSettings->familyBattleClanID2 = m_pSettings->familyBattleClanID1;
  			m_pSettings->familyBattleClanID1 = character.clanID;
-@@ -1000,25 +1581,93 @@ bool CRoom::FindAndUpdateNewHost()
+@@ -1000,25 +1592,93 @@ bool CRoom::FindAndUpdateNewHost()
  		return false;
  	}
  
@@ -30902,7 +31844,7 @@ index 616959e..e1d0a06 100644
 +		if (u->GetRoomData())
 +			u->GetRoomData()->m_Ready = RoomReadyStatus::READY_STATUS_NO;
 +	for (auto& b : m_Bots)
-+		b.saved = 0; // (from's own AI players, which level up with them: they stay, but as any other)
++		b.saved = b.savedOf = 0; // (from's own AI players, which level up with them: they stay, but as any other)
 +	UpdateHost(to);
 +	SendReadyStatusToAll();
 +	if (m_pParentChannel)
@@ -30944,7 +31886,7 @@ index 616959e..e1d0a06 100644
  	// set random map for zb competitive
  	if (m_pSettings->isZbCompetitive)
  	{
-@@ -1042,17 +1691,11 @@ void CRoom::HostStartGame()
+@@ -1042,17 +1702,11 @@ void CRoom::HostStartGame()
  		}
  	}
  
@@ -30966,7 +31908,7 @@ index 616959e..e1d0a06 100644
  
  	OnGameStart();
  
-@@ -1078,12 +1721,19 @@ void CRoom::HostStartGame()
+@@ -1078,12 +1732,19 @@ void CRoom::HostStartGame()
  		for (auto u : GetUsers())
  			m_FamilyBattleUsers.push_back(u->GetID());
  	}
@@ -30987,7 +31929,7 @@ index 616959e..e1d0a06 100644
  	SendReadyStatusToAll(user);
  
  	Logger().Info("User '%s' joining room match (RID: %d)\n", user->GetLogName(), m_nID);
-@@ -1092,10 +1742,16 @@ void CRoom::UserGameJoin(IUser* user)
+@@ -1092,10 +1753,16 @@ void CRoom::UserGameJoin(IUser* user)
  void CRoom::EndGame(bool forcedEnd)
  {
  	m_pGameMatch->OnGameMatchEnd();
@@ -31004,7 +31946,7 @@ index 616959e..e1d0a06 100644
  	if (m_pServer)
  		g_PacketManager.SendHostStop(m_pServer->GetSocket());
  
-@@ -1150,6 +1806,7 @@ void CRoom::EndGame(bool forcedEnd)
+@@ -1150,6 +1817,7 @@ void CRoom::EndGame(bool forcedEnd)
  
  	delete m_pGameMatch;
  	m_pGameMatch = NULL;
@@ -31012,7 +31954,7 @@ index 616959e..e1d0a06 100644
  
  	// If HostConnectingMethod is set to dedicated server only and the map playlist is still on-going, don't release the dedicated server yet
  	if (g_pServerConfig->room.connectingMethod == 1 && m_pSettings->mapPlaylistSize && m_pSettings->mapPlaylistIndex != 1)
-@@ -1223,8 +1880,8 @@ void CRoom::ChangeMap(int mapId)
+@@ -1223,8 +1891,8 @@ void CRoom::ChangeMap(int mapId)
  
  		if (m_pServer)
  			g_PacketManager.SendHostServerJoin(u->GetExtendedSocket(), m_pServer->GetIP(), m_pServer->GetPort(), u->GetID());
@@ -31024,10 +31966,10 @@ index 616959e..e1d0a06 100644
  }
  
 diff --git a/src/room/room.h b/src/room/room.h
-index 13a4ee8..e6ec5f5 100644
+index 13a4ee8..bc8cdf0 100644
 --- a/src/room/room.h
 +++ b/src/room/room.h
-@@ -25,6 +25,112 @@ public:
+@@ -25,6 +25,139 @@ public:
  	bool m_bIsIngame;
  };
  
@@ -31072,6 +32014,7 @@ index 13a4ee8..e6ec5f5 100644
 +	bool noFallDamage = false;   // nobody is hurt by a fall
 +	bool parachute = false;      // people: USE held while they fall opens a parachute (botassist's movement.inl)
 +	bool autoJump = false;       // people: JUMP held is a jump after another
++	bool passMates = false;      // players of one side walk through each other (botassist's pass_mates.inl)
 +	bool moreBlood = false;      // wounds and deaths leave more blood (botassist's gore.inl)
 +	int gibs = 0;                // bodies burst into pieces: 1 by explosions and very strong hits, 2 always (botassist's gibs.inl)
 +	int markerSize = 0;          // Studio editor: the Build Marker's area, 10-40 blocks a side (0: the game's own, 10)
@@ -31091,11 +32034,17 @@ index 13a4ee8..e6ec5f5 100644
 +	bool zombieWeapons = true;   // the zombie modes' Nata Knife, Hammer, Flame and Holy Water Grenades in every mode (zombie_weapons.inl)
 +	std::string plugin;          // the "Other" modes: the plugin of AMX Mod X this room plays with (othermodes.h), empty: none
 +	bool playerNames = false;    // the AI players have over-the-top nicknames like people online (Data/botnames.txt), not first names
++	int mineMost = 31;           // Fill room: at most this many of the host's own AI players in the room (manager/savedbots.h)...
++	int mineChance = 100;        // ...and the chance of each place of being for one of them (those that always come don't draw)
 +	bool advancedPvp = false;    // botassist's advanced AI: personalities everywhere, mixed control in modes 0-7 (heavy on the CPU)
 +};
 +
 +// offline build: AI players in the room's player list; the game adds them as bots when the match starts and
 +// botassist.asi gives each one its name, character, weapons and skill (GET /api/matchbots)
++struct BotSide // what it carries on one side, and its character there
++{
++	int primary = 0, secondary = 0, melee = 0, character = 0;
++};
 +struct RoomBot
 +{
 +	int id = 0;
@@ -31111,6 +32060,26 @@ index 13a4ee8..e6ec5f5 100644
 +	int preset = 0;        // weapon filter (the host's bot presets, /api/botpresets): random weapons come from it
 +	std::vector<int> wear; // accessories (items: head, face, back...); none: the game's own, at random
 +	int saved = 0;         // which of the host's own AI players it is (manager/savedbots.h), 0 none
++	int savedOf = 0;       // and whose (user ID)
++	bool ownSkill = false; // it plays as well as its own abilities say (one of the host's own)
++	// [0] Terrorist, [1] Counter-Terrorist: its character on each side, and with `split` its weapons there too. The fields above are
++	// what goes with the team it's on; changing sides brings the other side's (a random character came before, Kannibal's report)
++	BotSide side[2];
++	bool split = false;
++	void KeepSide() // the fields above, into its side's
++	{
++		int s = team == 1 ? 0 : 1;
++		side[s] = { primary, secondary, melee, character };
++		if (!split)
++			side[1 - s] = { primary, secondary, melee, side[1 - s].character };
++	}
++	void TakeSide(bool all = false) // its side's into the fields above
++	{
++		const BotSide& s = side[team == 1 ? 0 : 1];
++		character = s.character;
++		if (split || all)
++			primary = s.primary, secondary = s.secondary, melee = s.melee;
++	}
 +};
 +
 +// bots of the last match a host started (read by botassist.asi through the web API)
@@ -31140,7 +32109,7 @@ index 13a4ee8..e6ec5f5 100644
  class CRoom : public IRoom
  {
  public:
-@@ -40,6 +146,7 @@ public:
+@@ -40,6 +173,7 @@ public:
  	bool HasUser(IUser* user);
  	void AddUser(IUser* user);
  	enum RoomTeamNum FindDesirableTeamNum();
@@ -31148,7 +32117,7 @@ index 13a4ee8..e6ec5f5 100644
  	enum RoomTeamNum GetUserTeam(IUser* user);
  	int GetNumOfReadyRealPlayers();
  	int GetNumOfRealCts();
-@@ -59,7 +166,7 @@ public:
+@@ -59,7 +193,7 @@ public:
  	void OnUserRemoved(IUser* user);
  	void SendRemovedUser(IUser* deletedUser);
  	void UpdateHost(IUser* newHost);
@@ -31157,7 +32126,7 @@ index 13a4ee8..e6ec5f5 100644
  	void UserGameJoin(IUser* user);
  	void EndGame(bool forcedEnd);
  	bool FindAndUpdateNewHost();
-@@ -91,6 +198,13 @@ public:
+@@ -91,6 +225,13 @@ public:
  
  	int GetID();
  	IUser* GetHostUser();
@@ -31171,7 +32140,7 @@ index 13a4ee8..e6ec5f5 100644
  	std::vector<IUser*> GetUsers();
  	CRoomSettings* GetSettings();
  	CGameMatch* GetGameMatch();
-@@ -103,11 +217,48 @@ public:
+@@ -103,11 +244,48 @@ public:
  
  	bool IsUserInFamilyBattleUsers(int userId);
  
@@ -31221,7 +32190,7 @@ index 13a4ee8..e6ec5f5 100644
  	std::vector<int> m_KickedUsers;
  	std::vector<int> m_FamilyBattleUsers;
 diff --git a/src/room/roomsettings.cpp b/src/room/roomsettings.cpp
-index 0ba9234..dd61b00 100644
+index 0ba9234..30e6899 100644
 --- a/src/room/roomsettings.cpp
 +++ b/src/room/roomsettings.cpp
 @@ -1,4 +1,5 @@
@@ -31352,7 +32321,21 @@ index 0ba9234..dd61b00 100644
  			buyTime = 20;
  			break;
  		case 45:
-@@ -843,6 +896,7 @@ int CRoomSettings::GetDefaultFriendlyFire(int gameModeId)
+@@ -835,6 +888,13 @@ int CRoomSettings::GetDefaultTeamBalance(int gameModeId)
+ 	return teamBalance;
+ }
+ 
++// offline build: "Separate Integrated Team". 0 = one list of players in the room, and the game says who plays on which side; 1 = the
++// sides of the room are the match's. It was 0, so nobody could choose a side in Team Deathmatch nor in the modes played over it
++int CRoomSettings::GetDefaultIntegratedTeam(int gameModeId)
++{
++	return gameModeId == 2 || gameModeId == 5 || gameModeId == 56 || gameModeId == 57;
++}
++
+ int CRoomSettings::GetDefaultFriendlyFire(int gameModeId)
+ {
+ 	int friendlyFire = 0;
+@@ -843,6 +903,7 @@ int CRoomSettings::GetDefaultFriendlyFire(int gameModeId)
  	{
  		case 1:
  		case 4:
@@ -31360,7 +32343,7 @@ index 0ba9234..dd61b00 100644
  		case 38:
  		case 39:
  			friendlyFire = 1;
-@@ -852,6 +906,45 @@ int CRoomSettings::GetDefaultFriendlyFire(int gameModeId)
+@@ -852,6 +913,45 @@ int CRoomSettings::GetDefaultFriendlyFire(int gameModeId)
  	return friendlyFire;
  }
  
@@ -31406,7 +32389,7 @@ index 0ba9234..dd61b00 100644
  int CRoomSettings::GetDefaultViewFlag(int gameModeId)
  {
  	int viewFlag = 0;
-@@ -865,7 +958,11 @@ int CRoomSettings::GetDefaultViewFlag(int gameModeId)
+@@ -865,7 +965,11 @@ int CRoomSettings::GetDefaultViewFlag(int gameModeId)
  			viewFlag = (1<<5);
  			break;
  		case 0:
@@ -31418,7 +32401,7 @@ index 0ba9234..dd61b00 100644
  		case 37:
  		case 50:
  			viewFlag = ((1<<0) | (1<<7) | (1<<5));
-@@ -882,6 +979,10 @@ int CRoomSettings::GetDefaultFriendlyBots(int gameModeId)
+@@ -882,6 +986,10 @@ int CRoomSettings::GetDefaultFriendlyBots(int gameModeId)
  	switch (gameModeId)
  	{
  		case 3:
@@ -31429,7 +32412,7 @@ index 0ba9234..dd61b00 100644
  		case 4:
  		case 5:
  			friendlyBots = 4;
-@@ -894,11 +995,21 @@ int CRoomSettings::GetDefaultFriendlyBots(int gameModeId)
+@@ -894,11 +1002,21 @@ int CRoomSettings::GetDefaultFriendlyBots(int gameModeId)
  			friendlyBots = 7;
  			break;
  		case 14:
@@ -31451,7 +32434,7 @@ index 0ba9234..dd61b00 100644
  	}
  
  	return friendlyBots;
-@@ -911,6 +1022,10 @@ int CRoomSettings::GetDefaultEnemyBots(int gameModeId)
+@@ -911,6 +1029,10 @@ int CRoomSettings::GetDefaultEnemyBots(int gameModeId)
  	switch (gameModeId)
  	{
  		case 3:
@@ -31462,7 +32445,7 @@ index 0ba9234..dd61b00 100644
  		case 4:
  		case 5:
  			enemyBots = 5;
-@@ -920,6 +1035,7 @@ int CRoomSettings::GetDefaultEnemyBots(int gameModeId)
+@@ -920,6 +1042,7 @@ int CRoomSettings::GetDefaultEnemyBots(int gameModeId)
  			enemyBots = 6;
  			break;
  		case 14:
@@ -31470,7 +32453,7 @@ index 0ba9234..dd61b00 100644
  		case 22:
  		case 45:
  		case 54:
-@@ -931,16 +1047,25 @@ int CRoomSettings::GetDefaultEnemyBots(int gameModeId)
+@@ -931,16 +1054,25 @@ int CRoomSettings::GetDefaultEnemyBots(int gameModeId)
  	return enemyBots;
  }
  
@@ -31496,7 +32479,7 @@ index 0ba9234..dd61b00 100644
  		case 22:
  		case 24:
  		case 45:
-@@ -961,6 +1086,7 @@ int CRoomSettings::GetDefaultStartingCash(int gameModeId)
+@@ -961,6 +1093,7 @@ int CRoomSettings::GetDefaultStartingCash(int gameModeId)
  	switch (gameModeId)
  	{
  		case 0:
@@ -31504,7 +32487,7 @@ index 0ba9234..dd61b00 100644
  		case 3:
  		case 28:
  		case 52:
-@@ -990,10 +1116,14 @@ int CRoomSettings::GetDefaultZbRespawn(int gameModeId)
+@@ -990,10 +1123,14 @@ int CRoomSettings::GetDefaultZbRespawn(int gameModeId)
  		case 8:
  		case 9:
  		case 14:
@@ -31519,7 +32502,7 @@ index 0ba9234..dd61b00 100644
  		case 45:
  		case 51:
  		case 56:
-@@ -1013,10 +1143,14 @@ int CRoomSettings::GetDefaultZbBalance(int gameModeId)
+@@ -1013,10 +1150,14 @@ int CRoomSettings::GetDefaultZbBalance(int gameModeId)
  		case 8:
  		case 9:
  		case 14:
@@ -31534,7 +32517,7 @@ index 0ba9234..dd61b00 100644
  		case 45:
  		case 51:
  			zbBalance = 1;
-@@ -1117,7 +1251,9 @@ string CRoomSettings::GetGameModeNameByID(int gameModeId)
+@@ -1117,7 +1258,9 @@ string CRoomSettings::GetGameModeNameByID(int gameModeId)
  		case 43: return "season zombie ex";
  		case 44: return "season zombie hero";
  		case 45: return "map_zombi_3z";
@@ -31545,7 +32528,7 @@ index 0ba9234..dd61b00 100644
  		case 47: return "season touchdown";
  		case 49: return "prop_hunt";
  		case 50: return "map_partner";
-@@ -1138,6 +1274,24 @@ bool CRoomSettings::IsMapValid(int gameModeId, int mapId)
+@@ -1138,6 +1281,24 @@ bool CRoomSettings::IsMapValid(int gameModeId, int mapId)
  	if (gameModeId == 38 || gameModeId == 39)
  		return mapId == 254;
  
@@ -31570,7 +32553,7 @@ index 0ba9234..dd61b00 100644
  	string gameModeName = GetGameModeNameByID(gameModeId);
  
  	if (gameModeName.empty())
-@@ -1416,7 +1570,7 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
+@@ -1416,7 +1577,7 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
  	botDifficulty = 0;
  	friendlyBots = GetDefaultFriendlyBots(gameModeId);
  	enemyBots = GetDefaultEnemyBots(gameModeId);
@@ -31579,7 +32562,7 @@ index 0ba9234..dd61b00 100644
  	botAdd = GetDefaultBotAdd(gameModeId);
  	kdRule = 0;
  	startingCash = GetDefaultStartingCash(gameModeId);
-@@ -1424,8 +1578,12 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
+@@ -1424,8 +1585,12 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
  	ballNumber = GetMapSetting(mapId, "ball_default");
  	statusSymbol = 0;
  	mapPlaylistIndex = mapPlaylistSize ? 1 : 0;
@@ -31594,7 +32577,7 @@ index 0ba9234..dd61b00 100644
  	{
  		zsDifficulty = 0;
  		unk56 = 0;
-@@ -1438,7 +1596,9 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
+@@ -1438,14 +1603,16 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
  	zbLimit.clear();
  	unk63 = 0;
  	unk63_vec.clear();
@@ -31605,7 +32588,15 @@ index 0ba9234..dd61b00 100644
  	teamSwitch = 0;
  	zbRespawn = GetDefaultZbRespawn(gameModeId);
  	zbBalance = GetDefaultZbBalance(gameModeId);
-@@ -1454,7 +1614,7 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
+ 	gameRule = gameModeId == 40 ? 1 : 0;
+ 	isZbCompetitive = mapId == 282 ? 1 : 0;
+ 	zbAutoHunting = 0;
+-	integratedTeam = 0;
++	integratedTeam = GetDefaultIntegratedTeam(gameModeId);
+ 	unk73 = 0;
+ 	fireBomb = 1;
+ 	mutationRestrict = 0;
+@@ -1454,7 +1621,7 @@ void CRoomSettings::LoadDefaultSettings(int gameModeId, int mapId)
  	unk77 = 0;
  	floatingDamageSkin = gameModeId == 0 ? 0 : 1;
  	playerOneTeam = (gameModeId == 3 || gameModeId == 5) ? 1 : 0;
@@ -31614,7 +32605,7 @@ index 0ba9234..dd61b00 100644
  
  	if (!winLimit)
  		winLimit = GetGameModeDefaultSetting(gameModeId, "mode_win_limit_id");
-@@ -1530,7 +1690,7 @@ void CRoomSettings::LoadZbCompetitiveSettings(int gameModeId)
+@@ -1530,7 +1697,7 @@ void CRoomSettings::LoadZbCompetitiveSettings(int gameModeId)
  	botDifficulty = 0;
  	friendlyBots = GetDefaultFriendlyBots(gameModeId);
  	enemyBots = GetDefaultEnemyBots(gameModeId);
@@ -31623,7 +32614,7 @@ index 0ba9234..dd61b00 100644
  	botAdd = GetDefaultBotAdd(gameModeId);
  
  	lowMidFlag |= ROOM_LOWMID_KDRULE;
-@@ -1568,6 +1728,8 @@ void CRoomSettings::LoadZbCompetitiveSettings(int gameModeId)
+@@ -1568,6 +1735,8 @@ void CRoomSettings::LoadZbCompetitiveSettings(int gameModeId)
  
  bool CRoomSettings::ParseSlotDetails(std::string voxel_id, int server_id)
  {
@@ -31632,7 +32623,7 @@ index 0ba9234..dd61b00 100644
  	std::string response = g_VoxelManager.GetSlotDetails(voxel_id, server_id);
  	if (!response.empty())
  	{
-@@ -1596,7 +1758,10 @@ bool CRoomSettings::ParseSlotDetails(std::string voxel_id, int server_id)
+@@ -1596,7 +1765,10 @@ bool CRoomSettings::ParseSlotDetails(std::string voxel_id, int server_id)
  
  				voxelFlag |= VOXELFLAG_RESOURCEMODE;
  				lowFlag |= ROOM_LOW_GAMEMODEID;
@@ -31644,7 +32635,7 @@ index 0ba9234..dd61b00 100644
  
  				voxelFlag |= VOXELFLAG_PERMISSION;
  				voxel_permission = jSlotDetails.value("permission", 0);
-@@ -1611,7 +1776,8 @@ bool CRoomSettings::ParseSlotDetails(std::string voxel_id, int server_id)
+@@ -1611,7 +1783,8 @@ bool CRoomSettings::ParseSlotDetails(std::string voxel_id, int server_id)
  				voxel_creator_nickname = jSlotDetails.value("creator_nickname", "");
  
  				voxelFlag |= VOXELFLAG_CREATORUSERNAME;
@@ -31654,7 +32645,7 @@ index 0ba9234..dd61b00 100644
  
  				voxelFlag |= VOXELFLAG_LIKECOUNT;
  				voxel_like_count = jSlotDetails.value("like_count", 0);
-@@ -1750,6 +1916,8 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -1750,6 +1923,8 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  	{
  		if (mapId != 254) // Not studio mode
  		{
@@ -31663,7 +32654,7 @@ index 0ba9234..dd61b00 100644
  			lowFlag |= ROOM_LOW_MAXPLAYERS;
  			maxPlayers = g_pGameModeListTable->GetCell<int>("mode_maxplayer", to_string(gameModeId));
  		}
-@@ -1766,12 +1934,10 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -1766,12 +1941,10 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  		lowFlag |= ROOM_LOW_ROUNDTIME;
  		roundTime = GetGameModeDefaultSetting(gameModeId, "mode_roundtime_id");
  
@@ -31680,7 +32671,7 @@ index 0ba9234..dd61b00 100644
  
  		lowFlag |= ROOM_LOW_HOSTAGEKILLLIMIT;
  		hostageKillLimit = 0;
-@@ -1807,7 +1973,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -1807,7 +1980,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  		botDifficulty = 0;
  		friendlyBots = GetDefaultFriendlyBots(gameModeId);
  		enemyBots = GetDefaultEnemyBots(gameModeId);
@@ -31689,7 +32680,7 @@ index 0ba9234..dd61b00 100644
  		botAdd = GetDefaultBotAdd(gameModeId);
  
  		lowMidFlag |= ROOM_LOWMID_KDRULE;
-@@ -1817,7 +1983,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -1817,7 +1990,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  		startingCash = GetDefaultStartingCash(gameModeId);
  
  		lowMidFlag |= ROOM_LOWMID_ENHANCERESTRICT;
@@ -31698,7 +32689,7 @@ index 0ba9234..dd61b00 100644
  
  		lowMidFlag |= ROOM_LOWMID_SD;
  		if (gameModeId == 3 || gameModeId == 4 || gameModeId == 5 || gameModeId == 15 || gameModeId == 24)
-@@ -1829,7 +1995,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -1829,7 +2002,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  			sd = 0;
  
  		lowMidFlag |= ROOM_LOWMID_ZSDIFFICULTY;
@@ -31707,7 +32698,16 @@ index 0ba9234..dd61b00 100644
  		{
  			zsDifficulty = 0;
  			unk56 = 0;
-@@ -1913,7 +2079,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -1864,7 +2037,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+ 		zbAutoHunting = 0;
+ 
+ 		lowMidFlag |= ROOM_LOWMID_INTEGRATEDTEAM;
+-		integratedTeam = 0;
++		integratedTeam = GetDefaultIntegratedTeam(gameModeId);
+ 
+ 		highMidFlag |= ROOM_HIGHMID_FIREBOMB;
+ 		fireBomb = 1;
+@@ -1913,7 +2086,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  				}
  				else
  				{
@@ -31716,7 +32716,7 @@ index 0ba9234..dd61b00 100644
  					if (maxPlayers > gameModeMaxPlayers)
  					{
  						Logger().Warn("User '%s' tried to update a room\'s settings with maxPlayers > gameModeMaxPlayers: %d, maxPlayers: %d\n", user->GetLogName(), gameModeMaxPlayers, maxPlayers);
-@@ -2026,7 +2192,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2026,7 +2199,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  					Logger().Warn("User '%s' tried to update a room\'s settings with gameModeId that doesn't allow bots, gameModeId: %d\n", user->GetLogName(), gameModeId);
  					lowMidFlag &= ~ROOM_LOWMID_BOT;
  				}
@@ -31725,7 +32725,7 @@ index 0ba9234..dd61b00 100644
  				{
  					if (botDifficulty > 7)
  						botDifficulty = 7;
-@@ -2034,37 +2200,28 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2034,37 +2207,28 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  					if (friendlyBots > 15)
  						friendlyBots = 15;
  
@@ -31777,7 +32777,7 @@ index 0ba9234..dd61b00 100644
  				{
  					Logger().Warn("User '%s' tried to update a room\'s settings with gameModeId that doesn't use startingCash, gameModeId: %d\n", user->GetLogName(), gameModeId);
  					lowMidFlag &= ~ROOM_LOWMID_STARTINGCASH;
-@@ -2078,12 +2235,12 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2078,12 +2242,12 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  
  			if (lowMidFlag & ROOM_LOWMID_ENHANCERESTRICT)
  			{
@@ -31792,7 +32792,7 @@ index 0ba9234..dd61b00 100644
  				{
  					Logger().Warn("User '%s' tried to update a room\'s settings with gameModeId that doesn't allow enhanceRestrict to be changed, gameModeId: %d\n", user->GetLogName(), gameModeId);
  					lowMidFlag &= ~ROOM_LOWMID_ENHANCERESTRICT;
-@@ -2094,11 +2251,13 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2094,11 +2258,13 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  
  			if (lowMidFlag & ROOM_LOWMID_ZSDIFFICULTY)
  			{
@@ -31807,7 +32807,7 @@ index 0ba9234..dd61b00 100644
  				else if (gameModeId == 15)
  				{
  					int mapMaxZsDifficulty = g_pMapListTable->GetCell<int>("ZSmaxDifficulty", to_string(mapId));
-@@ -2330,8 +2489,11 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2330,8 +2496,11 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  					Logger().Warn("User '%s' tried to update a room\'s settings with gameModeId that doesn't use zombieReviveZHC, gameModeId: %d\n", user->GetLogName(), gameModeId);
  					highMidFlag &= ~ROOM_HIGHMID_ZOMBIEREVIVEZHC;
  				}
@@ -31821,7 +32821,7 @@ index 0ba9234..dd61b00 100644
  			}
  		}
  
-@@ -2360,16 +2522,14 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2360,16 +2529,14 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  	{
  		if (mapId != 254) // Not studio mode
  		{
@@ -31843,7 +32843,7 @@ index 0ba9234..dd61b00 100644
  
  		lowMidFlag |= ROOM_LOWMID_BALLNUMBER;
  		ballNumber = GetMapSetting(mapId, "ball_default");
-@@ -2384,7 +2544,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2384,7 +2551,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  	{
  		if (lowFlag & ROOM_LOW_MAXPLAYERS)
  		{
@@ -31852,7 +32852,7 @@ index 0ba9234..dd61b00 100644
  			if (maxPlayers > mapMaxPlayers)
  				maxPlayers = mapMaxPlayers;
  		}
-@@ -2411,7 +2571,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2411,7 +2578,7 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  
  		if (highMidFlag & ROOM_HIGHMID_WEAPONRESTRICT)
  		{
@@ -31861,7 +32861,7 @@ index 0ba9234..dd61b00 100644
  			if (mapWeaponRestrict && weaponRestrict != mapWeaponRestrict)
  			{
  				Logger().Warn("User '%s' tried to update a room\'s settings with weaponRestrict != mapWeaponRestrict: %d, weaponRestrict: %d\n", user->GetLogName(), mapWeaponRestrict, weaponRestrict);
-@@ -2510,9 +2670,50 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
+@@ -2510,9 +2677,50 @@ void CRoomSettings::LoadNewSettings(int gameModeId, int mapId, IUser* user)
  	}
  }
  
@@ -31913,7 +32913,7 @@ index 0ba9234..dd61b00 100644
  	{
  		if (!ParseSlotDetails(voxel_id, voxel_server_id))
  			return false;
-@@ -2531,6 +2732,18 @@ bool CRoomSettings::CheckSettings(IUser* user)
+@@ -2531,6 +2739,18 @@ bool CRoomSettings::CheckSettings(IUser* user)
  		killLimit = 0;
  	}
  
@@ -31932,7 +32932,7 @@ index 0ba9234..dd61b00 100644
  	if (g_pServerConfig->room.validateSettings)
  	{
  		if (!(lowFlag & ROOM_LOW_ROOMNAME && lowFlag & ROOM_LOW_PASSWORD && lowFlag & ROOM_LOW_GAMEMODEID && lowFlag & ROOM_LOW_MAPID && lowFlag & ROOM_LOW_MAXPLAYERS && lowFlag & ROOM_LOW_WINLIMIT && lowFlag & ROOM_LOW_KILLLIMIT))
-@@ -2563,7 +2776,7 @@ bool CRoomSettings::CheckSettings(IUser* user)
+@@ -2563,7 +2783,7 @@ bool CRoomSettings::CheckSettings(IUser* user)
  			return false;
  		}
  
@@ -31941,7 +32941,7 @@ index 0ba9234..dd61b00 100644
  		if (maxPlayers > mapMaxPlayers)
  		{
  			Logger().Warn("User '%s' tried to create a new room with maxPlayers > mapMaxPlayers: %d, maxPlayers: %d, mapId: %d\n", user->GetLogName(), mapMaxPlayers, maxPlayers, mapId);
-@@ -2668,6 +2881,10 @@ bool CRoomSettings::CheckSettings(IUser* user)
+@@ -2668,6 +2888,10 @@ bool CRoomSettings::CheckSettings(IUser* user)
  			}
  		}
  
@@ -31952,7 +32952,7 @@ index 0ba9234..dd61b00 100644
  		if (gameModeId == 15)
  		{
  			if (lowMidFlag & ROOM_LOWMID_ZSDIFFICULTY)
-@@ -2703,7 +2920,19 @@ bool CRoomSettings::CheckSettings(IUser* user)
+@@ -2703,7 +2927,19 @@ bool CRoomSettings::CheckSettings(IUser* user)
  
  bool CRoomSettings::CheckNewSettings(IUser* user, CRoomSettings* roomSettings)
  {
@@ -31974,7 +32974,7 @@ index 0ba9234..dd61b00 100644
  		if (!ParseSlotDetails(voxel_id, voxel_server_id))
  			return false;
 diff --git a/src/room/roomsettings.h b/src/room/roomsettings.h
-index 69a1cd9..48b67e7 100644
+index 69a1cd9..beff693 100644
 --- a/src/room/roomsettings.h
 +++ b/src/room/roomsettings.h
 @@ -27,6 +27,7 @@ public:
@@ -32004,7 +33004,15 @@ index 69a1cd9..48b67e7 100644
  	bool IsMapPlaylistAllowed(int gameModeId);
  	bool IsRandomMapAllowed(int gameModeId);
  	bool IsFamilyBattleAllowed(int gameModeId);
-@@ -83,6 +89,7 @@ public:
+@@ -62,6 +68,7 @@ public:
+ 	bool IsMutationLimitValid(int mutationLimit);
+ 	bool IsZombieReviveZHCValid(int zombieReviveZHC);
+ 	bool CanChangeTeamBalance(int gameModeId);
++	static int GetDefaultIntegratedTeam(int gameModeId);
+ 	bool CanChangeFriendlyFire(int gameModeId);
+ 	bool CheckSettings(IUser* user);
+ 	bool CheckNewSettings(IUser* user, CRoomSettings* roomSettings);
+@@ -83,6 +90,7 @@ public:
  	int gameModeId;
  	int mapId;
  	int maxPlayers;
@@ -32012,7 +33020,7 @@ index 69a1cd9..48b67e7 100644
  	int winLimit;
  	int killLimit;
  	int gameTime;
-@@ -135,6 +142,7 @@ public:
+@@ -135,6 +143,7 @@ public:
  	int mapId2;
  	int zbLimitFlag;
  	std::vector<int> zbLimit;
@@ -32020,7 +33028,7 @@ index 69a1cd9..48b67e7 100644
  	int voxelFlag;
  	std::string voxel_id;
  	std::string voxel_resource_id;
-@@ -161,6 +169,10 @@ public:
+@@ -161,6 +170,10 @@ public:
  	int voxel_unk22;
  	int voxel_unk23;
  	int voxel_server_id;

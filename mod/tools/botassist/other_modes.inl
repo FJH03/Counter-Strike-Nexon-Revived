@@ -1,8 +1,8 @@
 // The "Other" section of the mode list: modes made by a server plugin (AMX Mod X, mod/amxx) over one of the game's own modes.
 // Which there are is in Bin\cstrike\addons\amxmodx\configs\modes.txt, a line each, so anybody can add theirs:
-//     <plugin, without .amxx> | <number of the game's mode it's played over> | <name> | <what it is, in a sentence> | <picture> | <maps>
+//     <plugin, without .amxx> | <number of the game's mode it's played over> | <name> | <what it is, in a sentence> | <picture> | <maps> | <rounds>
 // (the picture is that of another of the game's modes, by its number; the maps, how the names of those it's for are: "surf_*",
-// "jail_* jb_*". Both can be left out)
+// "jail_* jb_*"; the rounds, for a mode won by them: other_rounds.inl. All three can be left out)
 //
 // The create-room window's grid gets one more tile, "Other", at the end. It turns the page: the plugins' modes, and the way
 // back. Choosing one sets the game's mode under it and tells the server (POST /api/othermodes), which keeps it as an option of the
@@ -13,9 +13,12 @@ struct OtherMode
 {
     std::string id, name, help;
     int mode, picture;
-    std::string maps;
+    std::string maps, roundText, sides;
+    int rounds[4]; // least, most, usual, step (zeros: won by the points of the game's mode)
 };
 static std::vector<OtherMode> g_otherModes; // read once, before the threads that use it start
+static void OrRead(const std::string& text, int* rounds); // other_rounds.inl
+static void OrChosen(int which);
 static const int OTHER_TILE = 900, OTHER_BACK = 901, OTHER_FIRST = 902; // the tiles' numbers in the window (the game's modes are below)
 
 static const DWORD GAMEUI_TILE_INIT = 0x102e33a0;    // an empty tile (thiscall entry)
@@ -56,11 +59,11 @@ static void OmReadFile(const std::string& file)
     {
         if (!line.compare(0, 3, "\xef\xbb\xbf"))
             line.erase(0, 3);
-        std::string part[6];
+        std::string part[8];
         size_t from = 0;
-        for (int i = 0; i < 6 && from != std::string::npos; i++)
+        for (int i = 0; i < 8 && from != std::string::npos; i++)
         {
-            size_t bar = i < 5 ? line.find('|', from) : std::string::npos;
+            size_t bar = i < 7 ? line.find('|', from) : std::string::npos;
             part[i] = OmTrim(line.substr(from, bar == std::string::npos ? std::string::npos : bar - from));
             from = bar == std::string::npos ? bar : bar + 1;
         }
@@ -74,7 +77,8 @@ static void OmReadFile(const std::string& file)
             Log("Other modes: \"%s\" left out (%s)", part[2].c_str(), plain ? "its plugin isn't in the plugins folder" : "its plugin's name can only have letters, digits and _");
             continue;
         }
-        g_otherModes.push_back({ part[0], part[2], part[3], atoi(part[1].c_str()), atoi((part[4].empty() ? part[1] : part[4]).c_str()), part[5] });
+        g_otherModes.push_back({ part[0], part[2], part[3], atoi(part[1].c_str()), atoi((part[4].empty() ? part[1] : part[4]).c_str()), part[5], part[6], part[7], {} });
+        OrRead(part[6], g_otherModes.back().rounds);
     }
 }
 
@@ -110,6 +114,7 @@ static std::string OmJson(const std::string& s)
 
 static void OmTakeMaps(const std::string& reply); // other_maps.inl
 static void OmShowMaps(int mode, int which);
+static bool OmNoMaps(const std::string& id);
 
 // the list, and what was clicked if anything was
 static bool OmTell(const std::string* pick)
@@ -117,7 +122,7 @@ static bool OmTell(const std::string* pick)
     std::string body = "{\"modes\":[", reply;
     for (size_t i = 0; i < g_otherModes.size(); i++)
         body += (i ? ",{\"id\":" : "{\"id\":") + OmJson(g_otherModes[i].id) + ",\"name\":" + OmJson(g_otherModes[i].name) + ",\"help\":" +
-                OmJson(g_otherModes[i].help) + ",\"maps\":" + OmJson(g_otherModes[i].maps) + ",\"mode\":" + std::to_string(g_otherModes[i].mode) + "}";
+                OmJson(g_otherModes[i].help) + ",\"maps\":" + OmJson(g_otherModes[i].maps) + ",\"rounds\":" + OmJson(g_otherModes[i].roundText) + ",\"sides\":" + OmJson(g_otherModes[i].sides) + ",\"mode\":" + std::to_string(g_otherModes[i].mode) + "}";
     body += "]" + (pick ? ",\"pick\":" + OmJson(*pick) : std::string()) + "}";
     if (!HttpPost(L"/api/othermodes", body.c_str(), &reply) || reply.find("\"modes\"") == std::string::npos)
         return false;
@@ -197,8 +202,15 @@ static void OmAddTiles(unsigned char* dlg, int x, int y)
     if (!OmAddTile(dlg, x, y, OTHER_TILE, 102, look, "Other", "More modes, made with plugins"))
         return;
     OmAddTile(dlg, x, y, OTHER_BACK, look, look, "< Back", "The game's modes");
+    std::string without;
     for (size_t i = 0; i < g_otherModes.size(); i++)
-        OmAddTile(dlg, x, y, OTHER_FIRST + (int)i, g_otherModes[i].picture, g_otherModes[i].mode, g_otherModes[i].name, g_otherModes[i].help);
+        if (OmNoMaps(g_otherModes[i].id))
+            without += (without.empty() ? "" : ", ") + g_otherModes[i].name;
+        else
+            OmAddTile(dlg, x, y, OTHER_FIRST + (int)i, g_otherModes[i].picture, g_otherModes[i].mode, g_otherModes[i].name, g_otherModes[i].help);
+    static std::string told;
+    if (without != told)
+        Log("Other modes: no maps here for %s: not in the window (the launcher downloads the community's maps)", (told = without).empty() ? "none" : without.c_str());
 }
 
 static void ModeTurnPage(int view);
@@ -221,12 +233,14 @@ static void __fastcall OmClick(unsigned char* dlg, void*, void* panel)
         if (entry && *(unsigned char*)(entry + 1) && !g_otherModes.empty())
         {
             OmPick(""); // one of the game's: no plugin
+            OrChosen(-1);
             OmShowMaps(number, -1);
         }
         g_tileClick(dlg, nullptr, panel);
         return;
     }
     OmPick(g_otherModes[which].id);
+    OrChosen((int)which);
     Log("Other modes: \"%s\" chosen (over mode %d)", g_otherModes[which].name.c_str(), g_otherModes[which].mode);
     OmShowMaps(g_otherModes[which].mode, (int)which);
     *entry = g_otherModes[which].mode; // the window takes the game's mode of this tile, and closes
@@ -262,19 +276,50 @@ static void OmForgetGoals();
 // the other side: before that, the game's own start is what brings everybody in (set too early, nobody appeared).
 //
 // With it set, the game gives the match to the side that is left as soon as the other has nobody (0x114117a0; in a deathmatch, to
-// the last player: 0x11426de0): those two do nothing in such a mode.
+// the last player: 0x11426de0): those two do nothing in such a mode, nor where the plugin says who is on which side (nobody is on
+// one of them until its first round).
 typedef void(__fastcall* OmLeftAloneFn)(void* rules, void*);
 static OmLeftAloneFn g_omLeftAlone, g_omLastPlayer;
 static bool g_omOneSided;
+static std::string g_omSides; // who says the sides of this match (modes.txt); empty: the room does
 static void __fastcall HookedOmLeftAlone(void* rules, void*)
 {
-    if (!g_omPlaying || !g_omOneSided)
+    if (!g_omPlaying || (!g_omOneSided && g_omSides.empty()))
         g_omLeftAlone(rules, nullptr);
 }
 static void __fastcall HookedOmLastPlayer(void* rules, void*)
 {
-    if (!g_omPlaying || !g_omOneSided)
+    if (!g_omPlaying || (!g_omOneSided && g_omSides.empty()))
         g_omLastPlayer(rules, nullptr);
+}
+
+// Half way to the limit of points Team Deathmatch changes everybody's side and swaps the two scores (0x1081b170, a state each frame: -1
+// waiting for it). It asks the room for the limit, not the field that a mode of rounds takes away (match_rounds of csnz_modes.inc:
+// a million), so after the third of seven rounds of Deathrun seven people had the traps and one had to run. The modes with points
+// count on it (other_domination.sma).
+typedef void(__fastcall* OmHalfWayFn)(void* half, void*);
+static OmHalfWayFn g_omHalfWay;
+static void __fastcall HookedOmHalfWay(void* half, void*)
+{
+    auto match = *(unsigned char**)(MP_CSO_RULES + g_mpDelta);
+    if (*(int*)((unsigned char*)half + 4) == -1 && g_omPlaying && match && *(int*)(match + 0x4fc) >= 1000000)
+        return;
+    g_omHalfWay(half, nullptr);
+}
+
+static void OmHookHalfWay()
+{
+    unsigned char* half = (unsigned char*)(0x1081b170 + g_mpDelta);
+    if (g_omHalfWay)
+        return;
+    if (Readable(half, 16) && !memcmp(half, "\x55\x8b\xec\x51\x53\x8b\xd9\x56\x57", 9))
+        g_omHalfWay = (OmHalfWayFn)DetourCdecl(half, 9, (void*)HookedOmHalfWay);
+    static bool told;
+    if (!g_omHalfWay && !told)
+    {
+        told = true;
+        Log("Other modes: the change of sides half way isn't where it was: the modes of rounds have it too");
+    }
 }
 
 static bool OmHookOneSide()
@@ -323,6 +368,51 @@ static void OmOneSide()
     match[0x27c] = 1;
 }
 
+// The game begins a match, putting everybody back at their start, the first time it looks and finds people on both sides. Where the
+// plugin says who is on which side, the room's people are on one of them until its first round, and the game looks when somebody
+// dies: three seconds after the first death of the match everybody was back at the start, in the middle of the round (Deathrun, the
+// AI players on their way through deathrun_crash_egypt). So it's begun as soon as somebody plays, while they wait for that first
+// round (csnz_rounds.inc waits for longer than those three seconds). Only marked as begun, its time limit never came.
+static void OmBegun()
+{
+    if (g_omSides.empty())
+        return;
+    auto match = *(unsigned char**)(MP_CSO_RULES + g_mpDelta);
+    if (!Readable(match, 0x538) || match[0x534])
+        return;
+    int alive = 0;
+    ForEntitiesNear(V3{ 0, 0, 0 }, 1e6f, [&](void* e) {
+        if ((F<int>(Vars(e), EV_FLAGS) & (FL_CLIENT | FL_FAKECLIENT)) && PrivateOf(e) && (TeamOf(e) == 1 || TeamOf(e) == 2))
+            alive += Alive(e);
+    });
+    if (!alive)
+        return;
+    bool begun = OmHookOneSide() && ZSRiftStart(match);
+    Log("Other modes: the match %s, the mode says who is on which side (%d playing)", begun ? "begins in three seconds" : "couldn't be begun", alive);
+    if (!begun)
+        match[0x534] = 1;
+}
+
+// The last round has been played and the plugin asks for the end (match_ends of csnz_modes.inc): the time is over. But the game looks at
+// the time only in a match that has begun, with people on both sides at least once: with everybody on one, it went on for ever.
+static void OmEnds()
+{
+    static DWORD since;
+    auto match = *(unsigned char**)(MP_CSO_RULES + g_mpDelta);
+    if (!Readable(match, 0x500) || match[0x27c] || *(int*)(match + 0x4fc) < 1000000 || g_CVarGetFloat("mp_timelimit") != 1.0f)
+    {
+        since = 0;
+        return;
+    }
+    if (!since)
+        since = GetTickCount() | 1;
+    if ((int)(GetTickCount() - since) < 6000 || !OmHookOneSide())
+        return;
+    since = 0;
+    match[0x27c] = 1;
+    Log("Other modes: the last round of a match with one side only: it ends");
+}
+
 static void OmFrame()
 {
     static DWORD next;
@@ -334,7 +424,10 @@ static void OmFrame()
     if (own && !g_omWeapons)
         Log("Other modes: the plugin gives the weapons, the AI players don't buy");
     g_omWeapons = own;
+    OmHookHalfWay();
     OmOneSide();
+    OmBegun();
+    OmEnds();
 }
 
 static void OmBeforeMap()
@@ -351,6 +444,7 @@ static void OmBeforeMap()
     static bool written = false;
     g_omPlaying = m != nullptr;
     g_omId = m ? m->id : "";
+    g_omSides = m ? m->sides : "";
     g_omWeapons = false;
     OmForgetGoals();
     if (!m && !written && !g_amxOn)

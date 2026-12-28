@@ -25,7 +25,8 @@ public plugin_init()
 	register_plugin("Other: Jailbreak", "1.0", "Counter-Strike Nexon: Revived")
 	own_weapons()
 	bots_ready()
-	rounds_begin("Jailbreak", 3, 420)
+	rounds_begin("Jailbreak", 3, 420, 5)
+	roles_wished("Prisoner", "Guard")
 	RegisterHam(Ham_TakeDamage, "player", "hurt", 0, true)
 	RegisterHam(Ham_Killed, "player", "killed", 1, true)
 	register_menucmd(register_menuid("CsnzWarden"), KEYS, "ordered")
@@ -48,7 +49,7 @@ public round_roles()
 	g_duel = NO_DUEL
 	g_open = g_asked = false
 	for (new i = 0; i < guards; i++)
-		if ((id = next_of(taken)))
+		if ((id = next_of(taken, 2)))
 			g_guard[id] = true
 	for (id = 1; id <= MaxClients; id++)
 		if (playing(id))

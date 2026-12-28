@@ -1866,6 +1866,17 @@ static void BuildLadders()
             return;
         }
         l.face = LadderFace(l);
+        // its foot is where it's climbed from: the floor's nearest point can be behind it (cs_backalley: under the pane in front
+        // of the other side)
+        if (l.face)
+        {
+            bool thinX = l.hi.x - l.lo.x < l.hi.y - l.lo.y;
+            V3 front{ mid.x, mid.y, 0 };
+            (thinX ? front.x : front.y) += l.face * ((thinX ? l.hi.x - l.lo.x : l.hi.y - l.lo.y) * 0.5f + 20.0f);
+            V3 foot = AreaPointNear(g_nav.areas[l.bottom], front, 0.0f);
+            if (Len2D(foot - front) < 6.0f && Len2D(front - l.bottomPoint) > 6.0f && fabsf(foot.z - l.bottomPoint.z) < 24.0f)
+                l.bottomPoint = foot;
+        }
     });
     BuildLinkAreas();
     JoinLinkPoints();
@@ -2206,6 +2217,9 @@ struct BotState
     V3 navBackTo{};
     float navBackUntil = 0;
     float navNextCheck = 0;      // shortcuts and crouching are looked at a few times a second
+    V3 cornerFor{};              // corner_step.inl: the waypoint that isn't getting nearer, and the places to go by
+    std::vector<V3> cornerWay;
+    float cornerBest = 0, cornerSince = 0, cornerUntil = 0, cornerDone = -9;
     float duckUntil = 0;         // crouching: a low area of the mesh
     std::vector<int> pathFlags;  // per waypoint of path: 1 + ladder index when reached by climbing it (FindPath)
     float gapJumpAt = -100;      // NavTraverse: the last jump over a gap or onto a ledge
@@ -2583,6 +2597,8 @@ static bool FloorAlong(void* bot, V3 from, V3 to)
     }
     return true;
 }
+
+#include "corner_step.inl" // round a corner the path cuts
 
 static bool CoopUnstick(void* bot, BotState& st, V3 pos); // scenario_orders.inl
 static bool HuntGoal(void* bot, BotState& st, V3 pos, V3& goal); // scenario_orders.inl
@@ -2985,6 +3001,8 @@ static bool NextWaypoint(void* bot, BotState& st, V3 pos, V3 goal, float arrive,
         for (size_t i = last; i > st.pathIndex; i--)
         {
             V3 body = PathBody(st, i);
+            if (!st.cornerWay.empty() || (now < st.cornerDone + 2.0f && !CsFits(bot, pos, body)))
+                break; // round a corner: its places first
             if (fabsf(body.z - pos.z) < 40 && BodyClear(bot, pos, body) && LegsClear(bot, st, pos, i) && FloorAlong(bot, pos, body))
             {
                 st.pathIndex = i;
@@ -3009,6 +3027,13 @@ static bool NextWaypoint(void* bot, BotState& st, V3 pos, V3 goal, float arrive,
             st.duckUntil = now + 0.3f;
     }
     out = st.path[st.pathIndex];
+    V3 by;
+    if (!onLadderNow && !(st.pathIndex < st.pathFlags.size() && st.pathFlags[st.pathIndex]) &&
+        CornerStep(bot, st, pos, PathBody(st, st.pathIndex), (F<int>(Vars(bot), EV_FLAGS) & 0x200 /* FL_ONGROUND */) != 0, now, by))
+    {
+        out.x = by.x;
+        out.y = by.y;
+    }
     return true;
 }
 
@@ -3207,8 +3232,22 @@ struct MatchBot
     bool fakePlayer = false; // Zombie Giant: played by a fake player who can be the giant (no bot), see ZgPlayer
     bool gone = false;       // a person took its place in this match: kicked, and not added again (KickForJoiners)
     bool filler = false;     // Battle Rush: one of the game's filler bots (not the room's), see BrAddFiller
+    // ai_friends.inl: its things of each side (0 T, 1 CT), and, for one of the host's own, its abilities and wishes
+    struct Side
+    {
+        int primary = 0, secondary = 0, melee = 0, character = 0;
+    } side[2];
+    bool sides = false, own = false, thinks = true, wasAlive = false;
+    int loadedSide = 0, style = 0, changes = 0, overall = 50, stat[6] = {}, lives = 0, badLives = 0, kills = 0, deaths = 0;
+    std::vector<int> more[2];
+    float fragsAtSpawn = 0, lastFrags = 0, toughAt = 0;
 };
 static std::vector<MatchBot> g_matchBots;
+static void AfRead(MatchBot& m, const std::string& obj); // ai_friends.inl
+static void AfTakeSide(MatchBot& m, int team);
+static void AfNewLife(void* bot, MatchBot* m);
+static bool AfThinks(void* bot);
+static float AfHears(void* bot);
 static CRITICAL_SECTION g_matchLock;
 static volatile LONG g_matchFetch = 0; // 0 idle, 1 fetching, 2 done
 static volatile bool g_matchWear = false; // one of them has accessories of its own (bot_costumes.inl)
@@ -3430,6 +3469,7 @@ static DWORD WINAPI FetchMatchBots(LPVOID)
         m.allowMelee = JsonInts(obj, "allowMelee");
         m.allowCharacter = JsonInts(obj, "allowCharacter");
         m.wear = JsonInts(obj, "wear");
+        AfRead(m, obj); // its other side's things, and the abilities of the host's own (ai_friends.inl)
         // a filter whose slot is only "None" ([-1]): a bot with a random weapon there gets none. With weapons too, None
         // stays in the list as one more draw: with 4 weapons and None, about 1 bot in 5 gets none (a new draw each life)
         auto none = [](int& slot, std::vector<int>& allow) {
@@ -3564,6 +3604,8 @@ static MatchBot* RoomBotOf(void* bot, BotState& st)
                 break;
             }
     }
+    if (m)
+        AfTakeSide(*m, HoZombie(bot) ? 0 : TeamOf(bot)); // (the teams swapped: that side's weapons and character)
     LeaveCriticalSection(&g_matchLock);
     return m;
 }
@@ -3586,7 +3628,12 @@ static Skill CurrentSkill(int botSkill = -1)
     return { 360.0f + d * 90.0f, 0.5f - d * 0.05f, 1.6f - d * 0.18f, 6.0f - d * 0.7f, 0.45f - d * 0.04f,
              1.5f - d * 0.17f, 0.55f + d * 0.06f, 0.35f + d * 0.1f };
 }
+struct Personality;
+static float PsClamp(float v);
+static MatchBot* AfOf(void* bot);
+static void AfTraits(const MatchBot& m, Personality& p);
 #include "personality.inl" // the bots' personalities: six traits from each bot's name (Zombie Shelter reads them)
+#include "ai_friends.inl"  // the host's own AI players: abilities, sides, changes of gun
 #include "close_guns.inl"  // a saw, a flamethrower...: getting close enough
 #include "bot_best_weapon.inl" // a Ripper or an Arbalest is their best weapon, not the pistol
 
@@ -4669,6 +4716,7 @@ static void UpdateBuying(void* bot, BotState& st)
     }
     if (st.newLife)
     {
+        AfNewLife(bot, rb); // one of the host's own: another gun, perhaps (ai_friends.inl)
         st.loadoutBuys = 0;
         st.strips = 0;
         st.stripProbe = 0;
@@ -5351,6 +5399,15 @@ static bool CharacterFits(int id, int team)
     return it == cfg.characterTeam.end() || it->second == team;
 }
 
+// a character somebody chose for an AI player (or put in its filter): where everybody is on one side (Zombie and Human Scenario, the
+// zombie modes...) a terrorist's is worn too, as a person's is (#381). A random one is still of the side they are on.
+static bool CoopMode();
+static bool ZombieMode(int mode);
+static bool CharacterGoes(int id, int team)
+{
+    return CharacterFits(id, team) || CoopMode() || ZombieMode(GameMode());
+}
+
 // a character's sex, as the game knows it (female voices and sounds): ChooseAppearance asks the class table
 // ([0x121d3ec4] + 0x1f8, vfunc 0x50(class number), thiscall) whether the class is male. 1 male, 0 female, -1 unknown.
 static const DWORD MP_CLASS_OWNER = 0x121d3ec4;
@@ -5470,7 +5527,7 @@ static int BotCharacter(void* bot, int team)
     if (rb && HumansStartMode() && (rb->team == 1 || rb->team == 2))
         team = rb->team; // on the humans' side, with the look of the room's team
     int id = 0;
-    if (rb && rb->character > 0 && CharacterFits(rb->character, team))
+    if (rb && rb->character > 0 && CharacterGoes(rb->character, team))
         id = rb->character;
     else
     {
@@ -5482,7 +5539,7 @@ static int BotCharacter(void* bot, int team)
         std::vector<int> pool;
         if (rb)
             for (int c : rb->allowCharacter)
-                if (CharacterFits(c, team) && CharacterClassNumber(c))
+                if (CharacterGoes(c, team) && CharacterClassNumber(c))
                     pool.push_back(c);
         if (pool.empty() && cfg.randomCharacters && (rb || CoopMode()))
             pool = cfg.characters[team];
@@ -6899,6 +6956,7 @@ static void __fastcall HookedZbUpdate1(void* self, void* edx) { ZbAreaCacheCheck
 
 static void HookRandomArea(); // no_mesh_spawns.inl
 static void FixStockBots(); // stock_bot_fixes.inl
+static void FixJumpRules(DWORD delta); // jump_rules.inl
 static void InstallTrainingMenuSpawns(DWORD delta)
 {
     if (g_trainingAddTrampoline)
@@ -6941,6 +6999,7 @@ static void HookBotManager(DWORD delta)
     FixM3DragonEx(delta);
     FixIgniteBomb(delta);
     FixBestWeapon(delta);
+    FixJumpRules(delta);
     FixDrakars(delta);
     FixM249Ra(delta);
     FixDualKatana(delta);
@@ -7728,6 +7787,7 @@ static bool OmDriven(void* bot); // other_goals.inl
 
 #include "modes/human_scenario.inl"
 
+#include "pass_mates.inl" // the room option to walk through one's own side
 #include "modes/zombie_tag.inl"
 
 #include "modes/soccer.inl"
@@ -7762,6 +7822,7 @@ static int CeSequence(void* studio, const char* label, int seq);
 #include "chat_commands.inl" // the server's chat commands (/addpoints...) typed in a match
 #include "dice.inl" // the room options for the dice and the events of the room
 #include "movement.inl" // the room options for a parachute and jumps in a row
+#include "jump_rules.inl" // jumps in a row on the server and on each player's screen
 #include "gore.inl" // the room option of more blood
 #include "gibs.inl" // the room option of the bodies that burst
 #include "bot_seats.inl" // the AI players of a full room all stay
@@ -8088,6 +8149,9 @@ static void HookedStartFrame()
         StudioPlayerFrame(); // studio_player.inl: Studio rooms that set the players' health and armor
         SafeDcFrame(); // dice.inl: the rooms with dice or events
         SafeMovementFrame(); // movement.inl: the rooms with parachutes or jumps in a row
+        JrAsk(); // jump_rules.inl
+        SafeJumpRules(g_jrServer);
+        PassMatesFrame(); // pass_mates.inl
         SafeGoreFrame(); // gore.inl: the rooms with more blood
         SafeGibsFrame(); // gibs.inl: the rooms whose bodies burst
         BotSeatsFrame(); // bot_seats.inl
@@ -8134,6 +8198,7 @@ static void HookedStartFrame()
             HsWatch();
             ZtFrame();
             ScFrame();
+            ZheWatch(); // modes/manhunt.inl: it starts without those who never get in
             ZgFrame();
             SafeAotFrame(); // modes/attack_on_titan.inl: the 3D Maneuver Gear
             BzFrame(); // modes/bazooka.inl: everyone gets the bazooka
@@ -8142,6 +8207,7 @@ static void HookedStartFrame()
             SdbFrame(); // modes/scenario_drop_boxes.inl: supply boxes out of reach (#159)
         }
         HwPart("personalities");
+        AfFrame(); // the host's own AI players: what they did, for the server (ai_friends.inl)
         PsFrame(ShelterActive(), CsoMatchOver()); // the personalities' match summary at its end (personality.inl)
         HwPart("navigation tools");
         NavToolsFrame();
@@ -8371,7 +8437,7 @@ static void ApplyRoomCharacter(void* bot, BotState& bs)
     if (!rb || rb->character <= 0 || bs.appliedClass == rb->character || !g_ClientCommandTrampoline ||
         g_ChooseAppearanceTrampoline)
         return;
-    if (!CharacterFits(rb->character, TeamOf(bot)))
+    if (!CharacterGoes(rb->character, TeamOf(bot)))
     {
         bs.appliedClass = rb->character; // don't try again
         Log("bot '%s': character %d is of the other team: not used", rb->name.c_str(), rb->character);
@@ -8493,7 +8559,7 @@ static void ApplyRoomSkill(void* bot, BotState& bs)
     const char* nn = String(F<int>(Vars(bot), EV_NETNAME));
     bool named = nn && !_stricmp(nn, rb->name.c_str());
     const Personality& ps = PersonalityOf(bot);
-    bool usePs = named && g_roomOpts.advancedPvp; // (the room's advanced AI off: the profile as before, no traits)
+    bool usePs = named && (g_roomOpts.advancedPvp || rb->own); // (the room's advanced AI off: the profile as before, no traits)
     unsigned traits = usePs ? PsStamp(ps) : 0; // (0: the room skill alone for now)
     unsigned char* player = (unsigned char*)PrivateOf(bot);
     if (!player || IsBadReadPtr(player + PLAYER_BOT_PROFILE, 4))
@@ -8620,18 +8686,18 @@ static void ApplyTeamCharacter(void* bot, BotState& bs)
     {
         // same team, back on the team's default character (a new round of Team Deathmatch did it): its own again
         int want = bs.appliedClass;
-        if (!CharacterFits(want, team) || !CharacterClassNumber(want) || CharacterClassNumber(want) == def)
+        if (!CharacterGoes(want, team) || !CharacterClassNumber(want) || CharacterClassNumber(want) == def)
             return;
         id = want;
     }
-    else if (rb && rb->character > 0 && CharacterFits(rb->character, team) && CharacterClassNumber(rb->character))
+    else if (rb && rb->character > 0 && CharacterGoes(rb->character, team) && CharacterClassNumber(rb->character))
         id = rb->character;
     else
     {
         std::vector<int> pool;
         if (rb)
             for (int c : rb->allowCharacter)
-                if (CharacterFits(c, team) && CharacterClassNumber(c))
+                if (CharacterGoes(c, team) && CharacterClassNumber(c))
                     pool.push_back(c);
         if (pool.empty() && cfg.randomCharacters)
             pool = cfg.characters[team];
@@ -10319,7 +10385,7 @@ static void GiveOrder(Order order, void* by, const std::vector<void*>* only)
     for (void* e : mates)
     {
         bool reached = std::find(reach.begin(), reach.end(), e) != reach.end();
-        if (OrderObeyed(reached))
+        if (OrderObeyed(reached, AfHears(e)))
         {
             obey.push_back(e);
             farOk += !reached;
@@ -10412,11 +10478,11 @@ static bool OnPlayerCommand(void* player)
         const char* a1 = g_CmdArgv(1);
         void* pl = PrivateOf(player);
         unsigned char* p = (unsigned char*)pl;
-        if (int i = CwIndex(player))
-            if (i > 0 && i < 65)
-                g_clPlayers[i].picked = true; // custom_looks.inl
         Log("player joinclass %s (now: +0xcd4 %d, class index +0x2156 %d, default flag +0x2155 %d)", a1 ? a1 : "",
             p ? *(int*)(p + 0xcd4) : -1, p ? *(unsigned short*)(p + 0x2156) : -1, p ? p[0x2155] : -1);
+        if (int i = CwIndex(player))
+            if (i > 0 && i < 65 && MiJoin(player, i, a1)) // mod_items.inl: the mods' characters
+                return true;
     }
     else if (cfg.logCommands && (c == "menuselect" || c.compare(0, 5, "radio") == 0))
     {
@@ -10971,6 +11037,8 @@ static void FixScoreboard(HMODULE client)
 #include "sprite_blend.inl" // the new effects' black squares
 #include "item_extend.inl" // the inventory's [Extend] button for anything with days (#355)
 #include "texture_memory.inl" // smaller textures when the game is running out of memory
+#include "texture_names.inl" // two models with a texture of the same name
+#include "lobby_window.inl" // the lobby's window after alt-tab
 #include "missing_sprites.inl" // a model's sprite that isn't there
 
 static void HookAiSettingsButton(HMODULE gameUi)
@@ -11129,6 +11197,7 @@ static void ModeScrollApply(int top)
 
 #include "other_modes.inl"
 #include "other_maps.inl"
+#include "other_rounds.inl"
 
 static void ModeTurnPage(int view)
 {
@@ -11740,6 +11809,8 @@ static DWORD WINAPI Watcher(LPVOID)
             InstallSpriteBlend();    // sprite_blend.inl
             InstallItemExtend();     // item_extend.inl
             InstallTextureMemory();  // texture_memory.inl (after mod_hands.inl, which checks the same function)
+            InstallTextureNames();   // texture_names.inl
+            InstallLobbyWindow();    // lobby_window.inl
             InstallMissingSprites(); // missing_sprites.inl
             InstallNewCharacterVoices(client); // new_characters.inl
             InstallModCharacters(client); // mod_characters.inl
@@ -11796,6 +11867,7 @@ static DWORD WINAPI Watcher(LPVOID)
             HookFriendButtons();
             HookRoomOwner();
             HookRoomNumbers();
+            HookOtherRounds(); // other_rounds.inl
             HookRoomArms();
             HookPatreonBanner();
             HookMakePage();

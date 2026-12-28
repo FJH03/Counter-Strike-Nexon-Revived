@@ -1,16 +1,26 @@
 // Deathrun: one Terrorist has the buttons of the map's traps, and everybody else has to run through them, reach the end and get even.
-// One life a round, and another one with the buttons each round.
+// One life a round, and another one with the buttons each round. Everybody jumps again and again while the key is held, with no top
+// speed, and whoever has the traps runs at double speed (both asked for after the event of 2026-12-27).
 // It's the classic of the deathrun_ maps, written from scratch.
+// The AI players run the way people have found (csnz_trail.inc): the ones of deathrun_temple and deathrun_crash_egypt come from that event.
 // Counter-Strike Nexon: Revived, GPL 3 or later.
+#define OWN_END
+#define TRAIL_ON_FOOT
+#define TRAIL_GATES
 #include <csnz_modes>
 #include <csnz_rounds>
+
+new g_mapname[64]
+#include <csnz_trail>
 
 new const RUNNER[][] = { "weapon_knife", "weapon_usp" }
 new const MASTER[][] = { "weapon_knife" }
 const MAX_TRAPS = 40
+const Float:MASTER_SPEED = 500.0 // (with a knife the rest run at 250)
 
 new g_trap[MAX_TRAPS], Float:g_button[MAX_TRAPS][3], Float:g_place[MAX_TRAPS][3], Float:g_ready[MAX_TRAPS], g_traps
 new bool:g_master[33], g_one, Float:g_noticed, g_next = -1
+new bool:g_there[33] // an AI player that is as far as anybody has got
 new Float:g_end[3], Float:g_start[33] // when each AI player sets off: one after another, not all under the first trap
 
 public plugin_init()
@@ -21,10 +31,57 @@ public plugin_init()
 		create_cvar(GOALS[i], "")
 	bots_ready()
 	rounds_begin("Deathrun", 5, 240)
+	set_pcvar_num(create_cvar("csnz_hop", "0"), 2) // (botassist does it, in every player's game too: jump_rules.inl)
+	set_pcvar_num(create_cvar("csnz_pass_mates", "0"), 1) // (nobody shuts a way for the rest)
+	set_cvar_num("sv_maxspeed", floatround(MASTER_SPEED) + 20) // (the game writes its own, 390, at each match)
 	register_forward(FM_PlayerPreThink, "hop")
+	RegisterHam(Ham_CS_Player_ResetMaxSpeed, "player", "run_fast", 1, true)
 	RegisterHam(Ham_TakeDamage, "player", "hurt", 0, true)
 	set_task(1.0, "find_traps")
 	set_task(0.25, "press", 0, "", 0, "b")
+	get_mapname(g_mapname, charsmax(g_mapname))
+	trail_begin()
+	RegisterHam(Ham_Killed, "player", "got_even", 1, true)
+}
+
+public plugin_end()
+{
+	trail_end()
+	forget_all()
+}
+
+// a runner who gets the one with the traps by hand has been through the whole map
+public got_even(id, who)
+	if (g_roundState == R_PLAY && g_master[id] && 1 <= who <= MaxClients && g_trailOn[who])
+	{
+		new Float:a[3], Float:b[3]
+		pev(id, pev_origin, a)
+		pev(who, pev_origin, b)
+		if (get_distance_f(a, b) < 120.0)
+			trail_done(who)
+	}
+
+public foot_lost(id, bool:end)
+	g_there[id] = end && !g_way_whole
+
+// A door has been shut for long with runners before it, and only whoever has the traps could open it: it opens, or nobody would get any farther
+public foot_shut(door)
+{
+	static Float:last
+	new name[64], what = -1, Float:now = get_gametime()
+	pev(door, pev_targetname, name, charsmax(name))
+	if (!name[0] || (last <= now && now < last + 10.0))
+		return
+	last = now
+	while ((what = engfunc(EngFunc_FindEntityByString, what, "targetname", name)) > 0)
+		ExecuteHamB(Ham_Use, what, door, door, 3, 0.0)
+	for (new i = 0; i < g_traps; i++) // (and an AI player with the traps doesn't shut it at once)
+	{
+		new target[64]
+		pev(g_trap[i], pev_target, target, charsmax(target))
+		if (equal(target, name))
+			g_ready[i] = now + 15.0
+	}
 }
 
 // ---- the traps: a button each, and what it moves
@@ -93,17 +150,22 @@ public round_roles()
 
 public round_arm(id)
 {
+	g_foot[id] = g_there[id] = false
+	g_trailOn[id] = !g_master[id] && !is_user_bot(id)
+	if (g_roundState == R_PLAY && !g_master[id] && is_user_bot(id)) // (put back at the start in the middle of a round)
+		g_start[id] = get_gametime() + random_float(0.5, 6.0)
+	trail_new(id)
 	if (g_master[id])
 	{
 		keep_weapons(id, MASTER, sizeof MASTER)
-		tell(id, 255, 120, 80, 0.24, 6.0, "You have the traps!^nPress the buttons when they go by.")
+		tell(id, 255, 120, 80, 0.24, 6.0, "You have the traps, and double speed!^nPress the buttons when they go by.")
 	}
 	else
 	{
 		keep_weapons(id, RUNNER, sizeof RUNNER)
 		cs_set_user_bpammo(id, CSW_USP, 24)
 		engclient_cmd(id, "weapon_knife")
-		rules(id, "Deathrun", "Run to the end through the traps. One Terrorist has the buttons. Hold jump to keep jumping.")
+		rules(id, "Deathrun", "Run to the end through the traps. One Terrorist sets them off. Hold jump to keep jumping.")
 	}
 	cs_set_user_armor(id, 0, CS_ARMOR_NONE)
 	if (g_roundState == R_READY)
@@ -124,8 +186,32 @@ public round_go()
 	}
 }
 
+// (each change of weapon gives them their speed again). A game asks for no more than its cl_*speed, 400 at first
+public run_fast(id)
+	if (g_roundState == R_PLAY && is_user_alive(id) && g_master[id])
+	{
+		set_user_maxspeed(id, MASTER_SPEED)
+		if (!is_user_bot(id))
+			client_cmd(id, "cl_forwardspeed %d;cl_backspeed %d;cl_sidespeed %d", floatround(MASTER_SPEED), floatround(MASTER_SPEED), floatround(MASTER_SPEED))
+	}
+
 public hurt(id, by, who)
 	return g_roundState != R_PLAY || (1 <= who <= MaxClients && who != id && get_user_team(who) == get_user_team(id)) ? HAM_SUPERCEDE : HAM_IGNORED
+
+// Only AI players are left, at the end of all they know of the map, for a while: there's nothing else to see until the time is over
+bool:all_through()
+{
+	static since
+	new bool:all = true
+	FOR_ALIVE(id)
+		if (get_user_team(id) == 2 && !g_there[id])
+			all = false
+	since = all ? since + 1 : 0
+	if (since < 6)
+		return false
+	since = 0
+	return true
+}
 
 public round_second(left)
 {
@@ -134,6 +220,8 @@ public round_second(left)
 		round_over(2, "The runners win: the traps have nobody left!")
 	else if (!runners)
 		round_over(1, "The traps win: nobody got through.")
+	else if (all_through())
+		round_over(2, "The runners win: they got through!")
 	send_bots()
 }
 
@@ -206,6 +294,16 @@ send_bots()
 				pev(id, pev_origin, at)
 				bot_goal(id, at, 60.0, 3)
 			}
+			else if (g_start[id] > 0.0 && trail_known())
+			{
+				g_start[id] = 0.0
+				foot_start(id)
+			}
+			else if (g_foot[id] || g_there[id])
+			{
+				pev(id, pev_origin, at)
+				bot_goal(id, at, 120.0, g_foot[id] ? 3 : 1)
+			}
 			else
 				bot_goal(id, g_end, 200.0, 0)
 		}
@@ -224,7 +322,7 @@ public press()
 	}
 	if (!g_noticed)
 	{
-		g_noticed = get_gametime() + random_float(0.15, 0.7)
+		g_noticed = get_gametime() + (random(5) < 3 ? random_float(0.15, 0.7) : random_float(1.2, 2.6)) // (now and then they're looking somewhere else)
 		return
 	}
 	new Float:me[3], Float:away

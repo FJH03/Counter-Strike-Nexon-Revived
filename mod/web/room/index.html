@@ -246,7 +246,7 @@
 
   <section class="card" id="movecard">
     <h2>Moving</h2>
-    <p class="card-help">Any mode. The AI players move as always.</p>
+    <p class="card-help">Any mode.</p>
     <div class="rows">
       <div class="row">
         <div class="row-text"><span class="row-name">Parachute</span><span class="row-help">Hold USE while you fall to come down slowly and land unhurt.</span></div>
@@ -255,6 +255,10 @@
       <div class="row">
         <div class="row-text"><span class="row-name">Jumps in a row</span><span class="row-help">Hold JUMP to jump again each time you touch the ground, without getting tired.</span></div>
         <span class="onoff" id="autojump"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></span>
+      </div>
+      <div class="row">
+        <div class="row-text"><span class="row-name">Walk through your team</span><span class="row-help">Players of the same side don't block each other, AI players included. Enemies still do, and shots work as always. Not in Deathmatch, where there are no sides.</span></div>
+        <span class="onoff" id="passmates"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></span>
       </div>
       <div class="row">
         <div class="row-text"><span class="row-name">No fall damage</span><span class="row-help">Nobody is hurt by a fall, humans and zombies alike.</span></div>
@@ -446,6 +450,14 @@
       <div class="row">
         <div class="row-text"><span class="row-name">Skill of the bots</span><span class="row-help">Every AI player in the room takes it, and the ones you add (AI Players page, Fill room, Quick Start). The AI Players page can still give one bot a skill of its own.</span></div>
         <select id="newskill" class="select"></select>
+      </div>
+      <div class="row">
+        <div class="row-text"><span class="row-name">My AI players in Fill room</span><span class="row-help">How many of your own AI players &ldquo;Fill room&rdquo; brings to this room at most: the ones that always come first, then the rest in any order. The other places are for ordinary bots.</span></div>
+        <select id="minemost" class="select"><option value="31">All of them</option><option value="0">None</option><option value="1">Up to 1</option><option value="2">Up to 2</option><option value="3">Up to 3</option><option value="4">Up to 4</option><option value="5">Up to 5</option><option value="6">Up to 6</option><option value="8">Up to 8</option><option value="10">Up to 10</option><option value="12">Up to 12</option><option value="16">Up to 16</option><option value="20">Up to 20</option><option value="24">Up to 24</option></select>
+      </div>
+      <div class="row" id="minechancerow">
+        <div class="row-text"><span class="row-name">Chance of each place being theirs</span><span class="row-help">For each free place, how likely it is that one of your own AI players takes it instead of an ordinary bot. The ones that always come don't need luck.</span></div>
+        <select id="minechance" class="select"><option value="100">Always</option><option value="90">90 %</option><option value="75">75 %</option><option value="50">50 %</option><option value="25">25 %</option><option value="10">10 %</option></select>
       </div>
       <div class="row">
         <div class="row-text"><span class="row-name">Player-like names</span><span class="row-help">The bots get over-the-top nicknames like the ones people use online (xX_HeadHunter_Xx, GrandmaWithAK47) instead of first names. The bots already in the room change too; names you typed yourself stay. Add your own in mod\server\CSNZ_Server\bin\Data\botnames.txt, one a line.</span></div>

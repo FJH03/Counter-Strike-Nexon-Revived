@@ -25,6 +25,7 @@ public plugin_precache()
 }
 
 new g_dead[33] // seconds
+new g_with[33] // the squad somebody asked for (A is 1), 0 any (other_squads.sma)
 
 public plugin_init()
 {
@@ -47,7 +48,10 @@ public plugin_init()
 }
 
 public client_putinserver(id)
+{
 	g_held[id] = g_state == PLAYING
+	g_with[id] = 0
+}
 
 public client_disconnected(id)
 	g_held[id] = false
@@ -57,7 +61,7 @@ public spawned(id)
 	if (!is_user_alive(id))
 		return
 #if defined SQUADS
-	rules(id, "Battle Royale: Squads", "One life each. Stay inside the zone, open the crates, and be the last squad alive. The marks over the heads are your mates.")
+	rules(id, "Battle Royale: Squads", "One life each. Stay inside the zone, open the crates, and be the last squad alive. The marks over the heads are your mates. /squad chooses them.")
 #else
 	rules(id, "Battle Royale", "One life. Stay inside the zone, open the crates, and be the last one alive.")
 #endif
@@ -222,7 +226,9 @@ begin()
 	g_time = 0
 	arrayset(g_held, false, sizeof g_held)
 #if !defined SQUADS
-	tell(0, 255, 220, 80, 0.24, 3.0, "Round %d. The last one alive wins!", g_round)
+	new number[40]
+	round_number(g_round, number, charsmax(number))
+	tell(0, 255, 220, 80, 0.24, 3.0, "%s. The last one alive wins!", number)
 #endif
 	client_cmd(0, "spk radio/moveout")
 }
@@ -256,6 +262,7 @@ public count()
 	}
 	else
 		tell(0, 220, 220, 220, 0.24, 5.0, "Nobody is left in round %d.", g_round)
+	match_decided(g_round)
 }
 
 public watch()
@@ -264,7 +271,10 @@ public watch()
 	if (g_state == WAITING)
 	{
 		if (g_time++ > 4)
+		{
+			match_rounds(5, 15, true)
 			begin()
+		}
 		return
 	}
 	if (g_state == OVER)
@@ -403,6 +413,47 @@ squads_begin()
 	create_cvar("csnz_squads", "")
 	create_cvar("csnz_goals", "")
 	set_task(0.1, "squads_mark", 0, "", 0, "b")
+	register_clcmd("chooseteam", "squad_ask")
+	register_clcmd("say /squad", "squad_ask")
+	register_clcmd("say_team /squad", "squad_ask")
+}
+
+// with whom: those who choose the same letter begin the next round together
+public squad_ask(id)
+{
+	new m = menu_create("Your squad from the next round", "squad_said"), line[96], name[32]
+	menu_additem(m, g_with[id] ? "Any" : "Any *")
+	for (new q = 1; q <= 6; q++)
+	{
+		new len = formatex(line, charsmax(line), "%c%s", 'A' + q - 1, g_with[id] == q ? " *" : "")
+		for (new o = 1; o <= MaxClients; o++)
+			if (g_with[o] == q && o != id && is_user_connected(o))
+			{
+				get_user_name(o, name, charsmax(name))
+				len += formatex(line[len], charsmax(line) - len, "  %s", name)
+			}
+		menu_additem(m, line)
+	}
+	menu_setprop(m, MPROP_EXIT, MEXIT_NEVER)
+	menu_setprop(m, MPROP_PERPAGE, 0)
+	menu_for(id, m, 15)
+	return PLUGIN_HANDLED
+}
+
+public squad_said(id, menu, item)
+{
+	if (0 <= item <= 6 && is_user_connected(id))
+	{
+		g_with[id] = item
+		if (item)
+		{
+			new name[32]
+			get_user_name(id, name, charsmax(name))
+			client_print_color(0, print_team_default, "^4[Battle Royale]^1 %s wants to be in squad %c. ^4/squad^1 to go with them.", name, 'A' + item - 1)
+		}
+	}
+	menu_destroy(menu)
+	return PLUGIN_HANDLED
 }
 
 // a small V over each mate, that only their squad sees
@@ -480,23 +531,35 @@ squads_make()
 	size = num <= 8 ? 2 : num <= 14 ? 3 : 4
 	g_squads = max(2, (num + size - 1) / size)
 	arrayset(g_squad, 0, sizeof g_squad)
-	new people
-	for (new i = 0; i < num; i++)
-		if (!is_user_bot(order[i]))
-			people++
-	// (people fill whole squads; the AI players go one by one to the smallest)
-	for (new i = 0; i < num; i++)
+	// (those who asked for the same letter together, then the other people in whole squads; the AI players go one by one to the smallest)
+	new squad
+	for (new q = 1; q <= 7; q++)
 	{
-		if (i < people)
+		new in = size
+		for (new i = 0; i < num; i++)
 		{
-			g_squad[order[i]] = 1 + i / size
-			continue
+			new id = order[i]
+			if (is_user_bot(id) || (q == 7 ? g_with[id] != 0 : g_with[id] != q))
+				continue
+			if (in == size && squad < g_squads)
+				squad++, in = 0
+			g_squad[id] = in < size ? squad : smallest_squad()
+			in = min(in + 1, size)
 		}
-		g_squad[order[i]] = smallest_squad()
 	}
+	for (new i = 0; i < num; i++)
+		if (is_user_bot(order[i]))
+			g_squad[order[i]] = smallest_squad()
+	new bool:rivals
+	for (new i = 1; i < num; i++)
+		rivals = rivals || g_squad[order[i]] != g_squad[order[0]]
+	for (new i = 0; !rivals && i < num; i++) // (everybody asked for the same one, and there is nobody else to play against)
+		g_squad[order[i]] = 1 + i % g_squads
 	squads_tell()
 	arrayset(g_following, false, sizeof g_following)
-	tell(0, 255, 220, 80, 0.24, 3.0, "Round %d. %d squads of up to %d: the last one wins!", g_round, g_squads, size)
+	new number[40]
+	round_number(g_round, number, charsmax(number))
+	tell(0, 255, 220, 80, 0.24, 3.0, "%s. %d squads of up to %d: the last one wins!", number, g_squads, size)
 	squads_apart(order, num)
 	// each squad begins together: next to the first of it
 	for (new i = 0; i < num; i++)
